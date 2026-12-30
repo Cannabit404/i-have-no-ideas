@@ -108,6 +108,12 @@ private:
     juce::Label stepsLabel;
     juce::ComboBox stepsCombo;
 
+    // FX row: musical effects applied at trigger time.
+    juce::Label swingLabel, gateLabel, velLabel, humanLabel, probLabel, octaveLabel;
+    juce::Slider swingSlider, gateSlider, velSlider, humanSlider, probSlider, octaveSlider;
+    juce::Label rangeLowLabel, rangeHighLabel;
+    juce::ComboBox rangeLowCombo, rangeHighCombo;
+
     // Parameter bindings — declared after the controls so they are destroyed
     // first and never touch a dead widget.
     std::unique_ptr<juce::ComboBoxParameterAttachment> styleAttachment;
@@ -116,6 +122,9 @@ private:
     std::unique_ptr<juce::ComboBoxParameterAttachment> intensityAttachment;
     std::unique_ptr<juce::ComboBoxParameterAttachment> stepsAttachment;
     std::unique_ptr<juce::ButtonParameterAttachment> previewAttachment;
+    std::unique_ptr<juce::SliderParameterAttachment> swingAttachment, gateAttachment, velAttachment;
+    std::unique_ptr<juce::SliderParameterAttachment> humanAttachment, probAttachment, octaveAttachment;
+    std::unique_ptr<juce::ComboBoxParameterAttachment> rangeLowAttachment, rangeHighAttachment;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PluginEditor)
 };

@@ -58,19 +58,36 @@ A Standalone executable is built alongside for quick UI/logic testing.
 - [x] **M4** — Style presets: Acid, Bounce Techno, Techno, Forest Psy, Progressive Psy,
       Darkpsy, Psytech, Zenonesque (Style dropdown applies root/scale/length/strength
       + tempo suggestion; generators use per-style density, gates, accents, range)
-- [ ] **M5** — Effects strip: swing, gate, velocity accents, probability, octave, range filter
+- [x] **M5** — Effects strip: swing, gate macro, velocity amount, humanize,
+      probability, octave shift, pitch range filter (all real-time, non-destructive,
+      automatable parameters + FX row in the editor)
 - [ ] **M6** — Preset save/load, custom presets, polish
 
 ## Editor
 
-Resizable window (760×380 … 1920×1200, corner resizer or host resize):
+Resizable window (760×420 … 1920×1200, corner resizer or host resize):
 
 - **Toolbar row 1:** Randomize · Evolve · Undo · Clear · Preview toggle
 - **Toolbar row 2:** Style · Root · Scale · Strength (mutation intensity) · Steps dropdowns
+- **FX row:** Swing · Gate · Vel · Rndm (humanize) · Prob · Oct knobs + Lo/Hi
+  pitch-range dropdowns — all applied at trigger time, none destructive,
+  all visible as parameters in Live (automatable)
 - **Piano roll:** left-click/drag paints notes (a stroke adds or removes depending
   on the first cell), right-click clears the whole pitch row, the hovered cell is
   highlighted, rows outside the selected scale are tinted
 - **Status strip:** transport state, current step, active style + suggested tempo, hints
+
+### Effects in detail
+
+| Control | Range | What it does |
+|---|---|---|
+| Swing | 0–60 % | odd 16th steps fire late (shuffle feel); notes crossing a block boundary are deferred, never smeared |
+| Gate | 10–150 % | multiplies every note's gate length (clamped at full step) |
+| Vel | 0–150 % | velocity scale |
+| Rndm | 0–100 % | random velocity deviation per note (humanize) |
+| Prob | 0–100 % | per-step play probability (probabilistic sequencing) |
+| Oct | -2…+2 | global octave shift |
+| Lo / Hi | Off…E2 / Off…C4 | pitch range filter — notes outside are skipped |
 
 ## Style presets
 
@@ -100,6 +117,7 @@ src/PluginProcessor.h/.cpp   sequencer engine (transport sync, note scheduling,
 src/PluginEditor.h/.cpp      piano-roll grid UI + toolbar
 tools/Vst3LoadTest/   diagnostic VST3 host (load test)
 tools/GenTest/        headless generator sanity test
+tools/FxTest/         headless engine test (fake playhead, asserts FX math)
 third_party/JUCE/     JUCE 9.0.7 (not committed; re-clone with the command below)
 ```
 
@@ -115,6 +133,10 @@ Run the tests:
 cmake -S tools\GenTest -B build\gentest -A x64
 cmake --build build\gentest --config Release
 build\gentest\Release\GenTest.exe        # generator sanity check
+
+cmake -S tools\FxTest -B build\fxtest -A x64
+cmake --build build\fxtest --config Release
+build\fxtest\Release\FxTest.exe          # engine + effects test
 
 build\tooltest\Release\Vst3LoadTest.exe "build\IHaveNoIdeas_artefacts\Release\VST3\I Have No Ideas.vst3"
 ```

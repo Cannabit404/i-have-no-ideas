@@ -8,6 +8,7 @@
 #include "StylePresets.h"
 
 #include <atomic>
+#include <cstdint>
 #include <vector>
 
 /**
@@ -32,6 +33,16 @@ public:
     static constexpr auto paramGenIntensity   = "genIntensity";
     static constexpr auto paramPatternSteps   = "patternSteps";
     static constexpr auto paramGenStyle       = "genStyle";
+
+    // Musical effects (applied at trigger time, non-destructive).
+    static constexpr auto paramFxSwing        = "fxSwing";        // 0..60 %
+    static constexpr auto paramFxGate         = "fxGate";         // 10..150 %
+    static constexpr auto paramFxVelAmount    = "fxVelAmount";    // 0..150 %
+    static constexpr auto paramFxHumanize     = "fxHumanize";     // 0..100 %
+    static constexpr auto paramFxProbability  = "fxProbability";  // 0..100 %
+    static constexpr auto paramFxOctave       = "fxOctave";       // -2..+2
+    static constexpr auto paramFxRangeLow     = "fxRangeLow";     // choice index
+    static constexpr auto paramFxRangeHigh    = "fxRangeHigh";    // choice index
 
     IHaveNoIdeasProcessor();
     ~IHaveNoIdeasProcessor() override;
@@ -103,6 +114,9 @@ private:
                       double samplesPerStep, juce::MidiBuffer& out) noexcept;
     void silenceEverything (juce::MidiBuffer& out) noexcept;
     void updatePreviewParameters() noexcept;
+    void updateFxParameters() noexcept;
+    std::uint64_t nextRand64() noexcept;   // audio thread only
+    float nextRand01() noexcept;     // audio thread only
 
     void pushUndoStateLocked(); // patternLock must be held
     ihni::GenerateOptions currentGenerateOptions() const;
@@ -137,6 +151,18 @@ private:
     bool wasPlaying = false;
     std::vector<int> activeNotes;      // pitches currently sounding
     std::vector<int> pendingNoteOffs;  // note-offs deferred across a block boundary
+    std::vector<std::pair<int, double>> pendingSwingTriggers; // swung notes deferred across a block boundary
+
+    // Musical effects state (atomics updated on the audio thread):
+    std::atomic<float> fxSwingFraction { 0.0f }; // odd-step delay as a fraction of a step
+    std::atomic<float> fxGateValue { 1.0f };     // gate multiplier
+    std::atomic<float> fxVelValue { 1.0f };      // velocity multiplier
+    std::atomic<float> fxHumanValue { 0.0f };    // max random velocity deviation
+    std::atomic<float> fxProbValue { 1.0f };     // per-step play probability
+    std::atomic<int>   fxOctaveValue { 0 };      // octave shift
+    std::atomic<int>   fxRangeLowValue { 0 };    // choice index into rangeLowPitches
+    std::atomic<int>   fxRangeHighValue { 0 };   // choice index into rangeHighPitches
+    std::uint64_t fxCoinRngState = 0x2545F4914F6CDD1Dull; // xorshift state, audio thread only
 
     static constexpr int midiChannel = 0;
 

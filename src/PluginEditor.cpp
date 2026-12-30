@@ -300,8 +300,8 @@ PluginEditor::PluginEditor (IHaveNoIdeasProcessor& audioProcessor)
       grid (audioProcessor)
 {
     setResizable (true, true); // host may resize + bottom-right corner resizer
-    setResizeLimits (760, 380, 1920, 1200);
-    setSize (880, 480);
+    setResizeLimits (760, 420, 1920, 1200);
+    setSize (900, 540);
 
     addAndMakeVisible (randomizeButton);
     addAndMakeVisible (evolveButton);
@@ -318,6 +318,22 @@ PluginEditor::PluginEditor (IHaveNoIdeasProcessor& audioProcessor)
     addAndMakeVisible (stepsCombo);
     addAndMakeVisible (styleLabel);
     addAndMakeVisible (styleCombo);
+    addAndMakeVisible (swingLabel);
+    addAndMakeVisible (swingSlider);
+    addAndMakeVisible (gateLabel);
+    addAndMakeVisible (gateSlider);
+    addAndMakeVisible (velLabel);
+    addAndMakeVisible (velSlider);
+    addAndMakeVisible (humanLabel);
+    addAndMakeVisible (humanSlider);
+    addAndMakeVisible (probLabel);
+    addAndMakeVisible (probSlider);
+    addAndMakeVisible (octaveLabel);
+    addAndMakeVisible (octaveSlider);
+    addAndMakeVisible (rangeLowLabel);
+    addAndMakeVisible (rangeLowCombo);
+    addAndMakeVisible (rangeHighLabel);
+    addAndMakeVisible (rangeHighCombo);
 
     randomizeButton.onClick = [this] { ownerProcessor.randomizePattern(); };
     evolveButton.onClick = [this] { ownerProcessor.evolvePattern(); };
@@ -378,6 +394,44 @@ PluginEditor::PluginEditor (IHaveNoIdeasProcessor& audioProcessor)
         previewAttachment->sendInitialUpdate();
     }
 
+    // FX row: rotary sliders with their value underneath, bound to parameters.
+    auto setupFxSlider = [&] (juce::Slider& s, juce::Label& l, const juce::String& text,
+                              double lo, double hi, double interval,
+                              const juce::String& paramID,
+                              std::unique_ptr<juce::SliderParameterAttachment>& slot)
+    {
+        setupLabel (l, text);
+        l.setJustificationType (juce::Justification::centred);
+
+        s.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
+        s.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 56, 13);
+        s.setColour (juce::Slider::textBoxTextColourId, juce::Colour (0xffcccccc));
+        s.setRange (lo, hi, interval);
+
+        if (auto* param = dynamic_cast<juce::RangedAudioParameter*> (apvts.getParameter (paramID)))
+            slot = std::make_unique<juce::SliderParameterAttachment> (*param, s);
+    };
+
+    setupFxSlider (swingSlider, swingLabel, "Swing", 0, 60, 1,
+                   IHaveNoIdeasProcessor::paramFxSwing, swingAttachment);
+    setupFxSlider (gateSlider, gateLabel, "Gate", 10, 150, 1,
+                   IHaveNoIdeasProcessor::paramFxGate, gateAttachment);
+    setupFxSlider (velSlider, velLabel, "Vel", 0, 150, 1,
+                   IHaveNoIdeasProcessor::paramFxVelAmount, velAttachment);
+    setupFxSlider (humanSlider, humanLabel, "Rndm", 0, 100, 1,
+                   IHaveNoIdeasProcessor::paramFxHumanize, humanAttachment);
+    setupFxSlider (probSlider, probLabel, "Prob", 0, 100, 1,
+                   IHaveNoIdeasProcessor::paramFxProbability, probAttachment);
+    setupFxSlider (octaveSlider, octaveLabel, "Oct", -2, 2, 1,
+                   IHaveNoIdeasProcessor::paramFxOctave, octaveAttachment);
+
+    setupLabel (rangeLowLabel, "Lo");
+    setupLabel (rangeHighLabel, "Hi");
+    rangeLowCombo.addItemList (juce::StringArray { "Off", "C1", "E1", "G1", "C2", "E2" }, 1);
+    rangeHighCombo.addItemList (juce::StringArray { "Off", "C2", "E2", "G2", "C3", "E3", "G3", "C4" }, 1);
+    attachChoice (rangeLowCombo, IHaveNoIdeasProcessor::paramFxRangeLow, rangeLowAttachment);
+    attachChoice (rangeHighCombo, IHaveNoIdeasProcessor::paramFxRangeHigh, rangeHighAttachment);
+
     startTimerHz (10);
 }
 
@@ -406,6 +460,7 @@ void PluginEditor::paint (juce::Graphics& g)
     // Separator below the toolbar.
     g.setColour (juce::Colour (0xff2e2e2e));
     g.fillRect (8, 89, getWidth() - 16, 1);
+    g.fillRect (8, 153, getWidth() - 16, 1);
 
     // Status strip.
     const bool playing = ownerProcessor.getIsTransportPlaying();
@@ -447,6 +502,7 @@ void PluginEditor::resized()
     area.removeFromTop (26);                 // title bar
     auto toolRow1 = area.removeFromTop (34); // action buttons
     auto toolRow2 = area.removeFromTop (30); // option dropdowns
+    auto fxRow = area.removeFromTop (64);    // musical effects
 
     area = area.reduced (8, 0);
     grid.setBounds (area.withTrimmedBottom (22).reduced (0, 3));
@@ -478,6 +534,34 @@ void PluginEditor::resized()
     placeOption (scaleLabel, scaleCombo, 36, 110);
     placeOption (intensityLabel, intensityCombo, 50, 74);
     placeOption (stepsLabel, stepsCombo, 38, 56);
+
+    // FX row: label above, knob below.
+    auto r3 = fxRow.reduced (10, 4);
+    auto placeFxSlider = [&r3] (juce::Slider& s, juce::Label& l, int width)
+    {
+        auto cell = r3.removeFromLeft (width);
+        r3.removeFromLeft (10);
+        l.setBounds (cell.removeFromTop (14));
+        s.setBounds (cell.reduced (2, 0));
+    };
+
+    placeFxSlider (swingSlider, swingLabel, 62);
+    placeFxSlider (gateSlider, gateLabel, 62);
+    placeFxSlider (velSlider, velLabel, 62);
+    placeFxSlider (humanSlider, humanLabel, 62);
+    placeFxSlider (probSlider, probLabel, 62);
+    placeFxSlider (octaveSlider, octaveLabel, 62);
+
+    auto placeFxDropdown = [&r3] (juce::ComboBox& c, juce::Label& l, int width)
+    {
+        auto cell = r3.removeFromLeft (width);
+        r3.removeFromLeft (10);
+        l.setBounds (cell.removeFromTop (14));
+        c.setBounds (cell.reduced (0, 2));
+    };
+
+    placeFxDropdown (rangeLowCombo, rangeLowLabel, 62);
+    placeFxDropdown (rangeHighCombo, rangeHighLabel, 62);
 }
 
 void PluginEditor::timerCallback()
