@@ -3,6 +3,8 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 
+#include "Pattern.h"
+
 class IHaveNoIdeasProcessor;
 
 namespace ihni
@@ -29,12 +31,18 @@ private:
     static constexpr int bottomMargin = 28;
 
     juce::Rectangle<int> getGridBounds() const;
-    int getStepWidth() const;
+    int getStepWidth (int numSteps) const;
     int getRowHeight() const;
 
+    void refreshPatternCache();
     bool pointToCell (juce::Point<int> p, int& stepIndex, int& pitch) const;
 
     IHaveNoIdeasProcessor& processor;
+
+    // The pattern is only re-copied from the processor when it changes.
+    ihni::Pattern cachedPattern;
+    int cachedVersion = -1;
+
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PatternGridComponent)
 };
 

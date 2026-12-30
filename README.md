@@ -6,9 +6,29 @@ The plugin has no ideas — so it grows them for you. Draw patterns in its piano
 roll the dice for fresh sequences, or let it *evolve* the current pattern slightly
 with every pass so the music tells a story.
 
-- **Format:** VST3 MIDI effect (place on a MIDI track, before your synth)
+- **Format:** VST3 **instrument** with a MIDI output bus + built-in preview synth
 - **Host:** Ableton Live 12 / 13 (beta), Windows (AU for macOS later)
 - **Stack:** C++20, JUCE 9.0.7 (`third_party/JUCE`, shallow clone), CMake
+
+> **Why an instrument and not a MIDI effect?** Ableton Live does not accept
+> third-party VST3 MIDI effects on MIDI tracks (the pre-instrument slot is
+> reserved for native and Max for Live devices). Instruments, however, load
+> fine — and their MIDI output bus can be routed to other tracks.
+
+## Using it in Ableton Live
+
+**Option A — built-in preview synth (zero setup):**
+Drop "I Have No Ideas" on a MIDI track. It plays its pattern through its own
+preview synth. Use the `Preview Synth`, `Preview Level` and `Preview Cutoff`
+parameters in the device panel.
+
+**Option B — drive your own synths (two-track routing, the Live way):**
+1. Track 1 (MIDI): load "I Have No Ideas". Set **Monitor: In**.
+2. Track 2 (MIDI): load your synth (Operator, Wavetable, a 303 VST…).
+3. On Track 2, expand the I/O section and set **MIDI From → "I Have No Ideas"**
+   (the plugin's MIDI output, not the track itself).
+4. Press play — Track 2's synth now plays the plugin's pattern.
+   Live merges all channels to channel 1 when routing internally.
 
 ## Build
 

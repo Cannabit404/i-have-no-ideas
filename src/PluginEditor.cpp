@@ -17,10 +17,10 @@ juce::Rectangle<int> PatternGridComponent::getGridBounds() const
              getHeight() - topMargin - bottomMargin };
 }
 
-int PatternGridComponent::getStepWidth() const
+int PatternGridComponent::getStepWidth (int numSteps) const
 {
     const auto bounds = getGridBounds();
-    return juce::jmax (1, bounds.getWidth() / processor.snapshotPattern().getNumSteps());
+    return juce::jmax (1, bounds.getWidth() / juce::jmax (1, numSteps));
 }
 
 int PatternGridComponent::getRowHeight() const
@@ -29,15 +29,26 @@ int PatternGridComponent::getRowHeight() const
     return juce::jmax (1, bounds.getHeight() / (maxPitch - minPitch + 1));
 }
 
+void PatternGridComponent::refreshPatternCache()
+{
+    const int version = processor.getPatternVersion();
+
+    if (version != cachedVersion)
+    {
+        cachedPattern = processor.snapshotPattern();
+        cachedVersion = version;
+    }
+}
+
 bool PatternGridComponent::pointToCell (juce::Point<int> p, int& stepIndex, int& pitch) const
 {
     const auto bounds = getGridBounds();
     if (! bounds.contains (p))
         return false;
 
-    const int stepWidth = getStepWidth();
+    const int numSteps = cachedPattern.getNumSteps();
+    const int stepWidth = getStepWidth (numSteps);
     const int rowHeight = getRowHeight();
-    const int numSteps = processor.snapshotPattern().getNumSteps();
 
     stepIndex = (p.getX() - bounds.getX()) / stepWidth;
     pitch = maxPitch - (p.getY() - bounds.getY()) / rowHeight;
@@ -47,6 +58,8 @@ bool PatternGridComponent::pointToCell (juce::Point<int> p, int& stepIndex, int&
 
 void PatternGridComponent::mouseDown (const juce::MouseEvent& e)
 {
+    refreshPatternCache();
+
     int stepIndex = 0, pitch = 0;
     if (! pointToCell (e.getPosition(), stepIndex, pitch))
         return;
@@ -64,11 +77,13 @@ void PatternGridComponent::timerCallback()
 
 void PatternGridComponent::paint (juce::Graphics& g)
 {
-    const auto pattern = processor.snapshotPattern();
+    refreshPatternCache();
+
+    const auto& pattern = cachedPattern;
     const auto bounds = getGridBounds();
-    const int stepWidth = getStepWidth();
-    const int rowHeight = getRowHeight();
     const int numSteps = pattern.getNumSteps();
+    const int stepWidth = getStepWidth (numSteps);
+    const int rowHeight = getRowHeight();
     const int currentStep = processor.getCurrentStep();
 
     // Grid background.
@@ -183,7 +198,7 @@ void PluginEditor::paint (juce::Graphics& g)
 
     g.setColour (juce::Colour (0xff777777));
     g.setFont (juce::Font (juce::FontOptions (10.0f)));
-    g.drawText ("Cannabit · generative sequencer · M0 test build",
+    g.drawText ("Cannabit · generative sequencer",
                 12, 22, getWidth() - 24, 12, juce::Justification::left, false);
 
     // Footer: transport state + hints.
@@ -195,8 +210,8 @@ void PluginEditor::paint (juce::Graphics& g)
 
     g.setColour (juce::Colour (0xff666666));
     g.setFont (juce::Font (juce::FontOptions (10.0f)));
-    g.drawText ("click: toggle note   ·   right-click: clear row",
-                130, getHeight() - 20, getWidth() - 142, 14,
+    g.drawText ("click: toggle · right-click: clear row · synth track: MIDI From → here",
+                140, getHeight() - 20, getWidth() - 152, 14,
                 juce::Justification::right, false);
 }
 

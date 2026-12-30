@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(IHaveNoIdeas VERSION 0.1.0)
+project(IHaveNoIdeas VERSION 0.2.0)
 
 # JUCE lives in third_party (shallow clone of the 9.0.7 tag).
 add_subdirectory(third_party/JUCE)
@@ -12,8 +12,11 @@ juce_add_plugin(IHaveNoIdeas
     PLUGIN_CODE "Ihni"
     FORMATS VST3 Standalone
     PRODUCT_NAME "I Have No Ideas"
-    IS_SYNTH FALSE
-    IS_MIDI_EFFECT TRUE
+    # Built as an instrument, NOT a MIDI effect: Ableton Live refuses
+    # third-party VST3 MIDI effects on MIDI tracks, but instruments work and
+    # their MIDI output bus can be routed to other tracks ("MIDI From").
+    IS_SYNTH TRUE
+    IS_MIDI_EFFECT FALSE
     NEEDS_MIDI_INPUT TRUE
     NEEDS_MIDI_OUTPUT TRUE
     COPY_PLUGIN_AFTER_BUILD FALSE)
@@ -41,4 +44,5 @@ target_link_libraries(IHaveNoIdeas
         juce::juce_audio_utils
     PUBLIC
         juce::juce_recommended_config_flags
-        juce::juce_recommended_warning_flags)
+        juce::juce_recommended_warning_flags
+        juce::juce_recommended_lto_flags)

@@ -10,19 +10,29 @@
 /**
  * I Have No Ideas - a generative MIDI sequencer by Cannabit.
  *
- * M0 build: the processor runs a pattern in sync with the host transport and
- * emits it as MIDI. Randomize / evolve / style presets come in later milestones.
+ * Built as a VST3 *instrument* (not a MIDI effect): Ableton Live only accepts
+ * instruments on MIDI tracks and routes an instrument's MIDI output bus to
+ * other tracks. The sequenced pattern is emitted on the MIDI output bus
+ * (route your synth track's "MIDI From" to this track), and a small built-in
+ * preview synth makes patterns audible without any routing.
  */
 class IHaveNoIdeasProcessor : public juce::AudioProcessor
 {
 public:
+    // Parameter IDs
+    static constexpr auto paramPreviewEnabled = "previewEnabled";
+    static constexpr auto paramPreviewLevel   = "previewLevel";
+    static constexpr auto paramPreviewCutoff  = "previewCutoff";
+
     IHaveNoIdeasProcessor();
     ~IHaveNoIdeasProcessor() override;
 
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
     void releaseResources() override;
     bool isBusesLayoutSupported (const BusesLayout& layouts) const override;
+
     void processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages) override;
+    void processBlockBypassed (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages) override;
 
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override;
@@ -52,15 +62,28 @@ public:
 
     int getCurrentStep() const noexcept { return currentStep.load (std::memory_order_relaxed); }
     bool getIsTransportPlaying() const noexcept { return isTransportPlaying.load (std::memory_order_relaxed); }
+    int getPatternVersion() const noexcept { return patternVersion.load (std::memory_order_relaxed); }
 
 private:
+    static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
+
     void resetSequencePhase();
     void triggerStep (int stepIndex, int offsetInSamples, int samplesInBlock,
                       double samplesPerStep, juce::MidiBuffer& out) noexcept;
     void silenceEverything (juce::MidiBuffer& out) noexcept;
+    void updatePreviewParameters() noexcept;
 
     ihni::Pattern pattern;
     mutable juce::SpinLock patternLock;
+    std::atomic<int> patternVersion { 0 };
+
+    juce::AudioProcessorValueTreeState apvts;
+
+    // Built-in preview synth
+    juce::Synthesiser previewSynth;
+    std::atomic<bool>  previewEnabled { true };
+    std::atomic<float> previewLevel { 0.7f };
+    std::atomic<float> previewCutoff { 3000.0f };
 
     std::atomic<int> currentStep { 0 };
     std::atomic<bool> isTransportPlaying { false };
