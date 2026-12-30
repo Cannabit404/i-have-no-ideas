@@ -126,16 +126,17 @@ public:
         if (obj == nullptr || ! obj->hasProperty ("steps") || ! obj->hasProperty ("notes"))
             return false;
 
-        prepare (obj->getProperty ("steps"));
+        prepare ((int) obj->getProperty ("steps"));
 
         clear();
-        const auto& noteLists = obj->getProperty ("notes").getArray();
+
+        const auto noteLists = obj->getProperty ("notes").getArrayElements ();
         for (int i = 0; i < noteLists.size() && i < numSteps; ++i)
         {
-            const auto& notesAtStep = noteLists[i].getArray();
+            const auto notesAtStep = noteLists[i].getArrayElements ();
             for (const auto& v : notesAtStep)
             {
-                const auto& n = v.getArray();
+                const auto n = v.getArrayElements ();
                 if (n.size() >= 1)
                     addNote (i, (int) n[0], n.size() >= 2 ? (float) n[1] : 0.8f,
                              n.size() >= 3 ? (float) n[2] : 1.0f);

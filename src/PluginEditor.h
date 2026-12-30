@@ -48,6 +48,7 @@ public:
     void resized() override;
 
 private:
+    IHaveNoIdeasProcessor& ownerProcessor;
     PatternGridComponent grid;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PluginEditor)
 };

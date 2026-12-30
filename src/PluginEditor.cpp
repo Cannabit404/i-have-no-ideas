@@ -164,7 +164,9 @@ void PatternGridComponent::paint (juce::Graphics& g)
 
 //==============================================================================
 PluginEditor::PluginEditor (IHaveNoIdeasProcessor& audioProcessor)
-    : AudioProcessorEditor (&audioProcessor), grid (audioProcessor)
+    : AudioProcessorEditor (&audioProcessor),
+      ownerProcessor (audioProcessor),
+      grid (audioProcessor)
 {
     addAndMakeVisible (grid);
     setSize (620, 420);
@@ -185,7 +187,7 @@ void PluginEditor::paint (juce::Graphics& g)
                 12, 22, getWidth() - 24, 12, juce::Justification::left, false);
 
     // Footer: transport state + hints.
-    const bool playing = getAudioProcessor()->getIsTransportPlaying();
+    const bool playing = ownerProcessor.getIsTransportPlaying();
     g.setColour (playing ? juce::Colour (0xff7ad46e) : juce::Colour (0xff8a8a8a));
     g.setFont (juce::Font (juce::FontOptions (11.0f).withStyle ("Bold")));
     g.drawText (playing ? "▶ PLAYING" : "■ STOPPED",

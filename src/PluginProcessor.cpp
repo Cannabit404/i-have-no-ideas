@@ -59,8 +59,8 @@ void IHaveNoIdeasProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
 
     isTransportPlaying.store (true, std::memory_order_relaxed);
 
-    const double bpm = juce::jmin (position->getBpm().value_or (120.0), 600.0);
-    const double ppq = position->getPpqPosition().value_or (0.0);
+    const double bpm = juce::jmin (position->getBpm().orFallback (120.0), 600.0);
+    const double ppq = position->getPpqPosition().orFallback (0.0);
     const double samplesPerBeat = getSampleRate() * 60.0 / bpm;
     const double samplesPerStep = samplesPerBeat / ihni::Pattern::stepsPerBeat;
 
@@ -102,7 +102,8 @@ void IHaveNoIdeasProcessor::triggerStep (int stepIndex, int offsetInSamples, int
 
     for (const auto& note : pattern.getNotesForStep (stepIndex))
     {
-        const int velocity = juce::jlimit (1, 127, static_cast<int> (std::lround (note.velocity * 127.0f)));
+        // Keep velocity above 0 - a MIDI note-on with velocity 0 means note-off.
+        const float velocity = juce::jlimit (0.01f, 1.0f, note.velocity);
 
         // Monophonic retrigger: cut the previous note on the same pitch first.
         if (auto it = std::find (activeNotes.begin(), activeNotes.end(), note.pitch);
@@ -112,8 +113,7 @@ void IHaveNoIdeasProcessor::triggerStep (int stepIndex, int offsetInSamples, int
             activeNotes.erase (it);
         }
 
-        out.addEvent (juce::MidiMessage::noteOn (midiChannel, note.pitch, static_cast<uint8> (velocity)),
-                      offsetInSamples);
+        out.addEvent (juce::MidiMessage::noteOn (midiChannel, note.pitch, velocity), offsetInSamples);
         activeNotes.push_back (note.pitch);
 
         const int offAt = offsetInSamples + static_cast<int> (std::lround (note.gate * samplesPerStep));
