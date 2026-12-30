@@ -300,8 +300,8 @@ PluginEditor::PluginEditor (IHaveNoIdeasProcessor& audioProcessor)
       grid (audioProcessor)
 {
     setResizable (true, true); // host may resize + bottom-right corner resizer
-    setResizeLimits (640, 380, 1920, 1200);
-    setSize (820, 480);
+    setResizeLimits (760, 380, 1920, 1200);
+    setSize (880, 480);
 
     addAndMakeVisible (randomizeButton);
     addAndMakeVisible (evolveButton);
@@ -316,6 +316,8 @@ PluginEditor::PluginEditor (IHaveNoIdeasProcessor& audioProcessor)
     addAndMakeVisible (intensityCombo);
     addAndMakeVisible (stepsLabel);
     addAndMakeVisible (stepsCombo);
+    addAndMakeVisible (styleLabel);
+    addAndMakeVisible (styleCombo);
 
     randomizeButton.onClick = [this] { ownerProcessor.randomizePattern(); };
     evolveButton.onClick = [this] { ownerProcessor.evolvePattern(); };
@@ -325,7 +327,7 @@ PluginEditor::PluginEditor (IHaveNoIdeasProcessor& audioProcessor)
 
     previewToggle.setClickingTogglesState (true);
 
-    auto styleLabel = [] (juce::Label& label, const juce::String& text)
+    auto setupLabel = [] (juce::Label& label, const juce::String& text)
     {
         label.setText (text, juce::dontSendNotification);
         label.setColour (juce::Label::textColourId, juce::Colour (0xff9a9a9a));
@@ -333,11 +335,13 @@ PluginEditor::PluginEditor (IHaveNoIdeasProcessor& audioProcessor)
         label.setJustificationType (juce::Justification::centredRight);
     };
 
-    styleLabel (rootLabel, "Root");
-    styleLabel (scaleLabel, "Scale");
-    styleLabel (intensityLabel, "Strength");
-    styleLabel (stepsLabel, "Steps");
+    setupLabel (styleLabel, "Style");
+    setupLabel (rootLabel, "Root");
+    setupLabel (scaleLabel, "Scale");
+    setupLabel (intensityLabel, "Strength");
+    setupLabel (stepsLabel, "Steps");
 
+    styleCombo.addItemList (getStyleNames(), 1);
     rootCombo.addItemList (getNoteNames(), 1);
 
     juce::StringArray scaleNames;
@@ -362,6 +366,7 @@ PluginEditor::PluginEditor (IHaveNoIdeasProcessor& audioProcessor)
         }
     };
 
+    attachChoice (styleCombo, IHaveNoIdeasProcessor::paramGenStyle, styleAttachment);
     attachChoice (rootCombo, IHaveNoIdeasProcessor::paramGenRoot, rootAttachment);
     attachChoice (scaleCombo, IHaveNoIdeasProcessor::paramGenScale, scaleAttachment);
     attachChoice (intensityCombo, IHaveNoIdeasProcessor::paramGenIntensity, intensityAttachment);
@@ -422,10 +427,16 @@ void PluginEditor::paint (juce::Graphics& g)
 
     g.setColour (juce::Colour (0xff666666));
     g.setFont (juce::Font (juce::FontOptions (10.0f)));
-    g.drawText (getNoteNames()[juce::jlimit (0, 11, ownerProcessor.getSelectedRoot())]
-                    + " " + getScaleName (ownerProcessor.getSelectedScaleIndex())
-                    + "   ·   drag: paint notes   ·   right-click: clear row",
-                250, getHeight() - 18, juce::jmax (0, getWidth() - 262), 14,
+
+    juce::String statusRight = "drag: paint notes   ·   right-click: clear row";
+    if (const auto* style = ownerProcessor.getCurrentStylePreset())
+    {
+        statusRight = juce::String (style->name)
+                    + (style->suggestedBpm > 0 ? " · suggest " + juce::String (style->suggestedBpm) + " BPM" : "")
+                    + "   ·   " + statusRight;
+    }
+
+    g.drawText (statusRight, 250, getHeight() - 18, juce::jmax (0, getWidth() - 262), 14,
                 juce::Justification::right, false);
 }
 
@@ -462,9 +473,10 @@ void PluginEditor::resized()
         r2.removeFromLeft (14);
     };
 
+    placeOption (styleLabel, styleCombo, 34, 128);
     placeOption (rootLabel, rootCombo, 32, 54);
-    placeOption (scaleLabel, scaleCombo, 36, 122);
-    placeOption (intensityLabel, intensityCombo, 50, 80);
+    placeOption (scaleLabel, scaleCombo, 36, 110);
+    placeOption (intensityLabel, intensityCombo, 50, 74);
     placeOption (stepsLabel, stepsCombo, 38, 56);
 }
 

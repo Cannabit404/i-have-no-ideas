@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(IHaveNoIdeas VERSION 0.3.0)
+project(IHaveNoIdeas VERSION 0.4.0)
 
 # JUCE lives in third_party (shallow clone of the 9.0.7 tag).
 add_subdirectory(third_party/JUCE)

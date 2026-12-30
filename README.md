@@ -55,21 +55,38 @@ A Standalone executable is built alongside for quick UI/logic testing.
       undo (48 steps); velocity/gate lanes still open
 - [x] **M3** — 🎲 Randomize + 🧬 Evolve buttons, Root/Scale/Strength dropdowns,
       story arc (bar callbacks every third evolution), undo for everything
-- [ ] **M4** — Style presets: Acid, Bounce Techno, Techno, Forest Psy, Progressive Psy,
-      Darkpsy, Psytech, Zenonesque (+ tempo suggestions)
+- [x] **M4** — Style presets: Acid, Bounce Techno, Techno, Forest Psy, Progressive Psy,
+      Darkpsy, Psytech, Zenonesque (Style dropdown applies root/scale/length/strength
+      + tempo suggestion; generators use per-style density, gates, accents, range)
 - [ ] **M5** — Effects strip: swing, gate, velocity accents, probability, octave, range filter
 - [ ] **M6** — Preset save/load, custom presets, polish
 
 ## Editor
 
-Resizable window (640×380 … 1920×1200, corner resizer or host resize):
+Resizable window (760×380 … 1920×1200, corner resizer or host resize):
 
 - **Toolbar row 1:** Randomize · Evolve · Undo · Clear · Preview toggle
-- **Toolbar row 2:** Root · Scale · Strength (mutation intensity) · Steps dropdowns
+- **Toolbar row 2:** Style · Root · Scale · Strength (mutation intensity) · Steps dropdowns
 - **Piano roll:** left-click/drag paints notes (a stroke adds or removes depending
   on the first cell), right-click clears the whole pitch row, the hovered cell is
   highlighted, rows outside the selected scale are tinted
-- **Status strip:** transport state, current step, selected scale, hints
+- **Status strip:** transport state, current step, active style + suggested tempo, hints
+
+## Style presets
+
+Selecting a style applies its root/scale/length/strength (undoable) and gives
+Randomize/Evolve its musical character:
+
+| Style | Character |
+|---|---|
+| Acid | staccato 303-ish lines, tight low range, strong accents (suggest 132 BPM) |
+| Bounce Techno | busy, driving, medium gates (140) |
+| Techno | Phrygian colour, medium density (135) |
+| Forest Psy | rolling 16ths, harmonic minor, dense (145) |
+| Progressive Psy | 32-step journey, melodic, airy (142) |
+| Darkpsy | dark low range, Phrygian, relentless (150) |
+| Psytech | techy off-beats, medium drive (138) |
+| Zenonesque | downtempo, sparse, long breathing gates (85) |
 
 ## Layout
 

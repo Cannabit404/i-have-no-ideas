@@ -97,6 +97,8 @@ private:
     juce::ToggleButton previewToggle { "Preview" };
 
     // Toolbar row 2: generation options.
+    juce::Label styleLabel;
+    juce::ComboBox styleCombo;
     juce::Label rootLabel;
     juce::ComboBox rootCombo;
     juce::Label scaleLabel;
@@ -108,6 +110,7 @@ private:
 
     // Parameter bindings — declared after the controls so they are destroyed
     // first and never touch a dead widget.
+    std::unique_ptr<juce::ComboBoxParameterAttachment> styleAttachment;
     std::unique_ptr<juce::ComboBoxParameterAttachment> rootAttachment;
     std::unique_ptr<juce::ComboBoxParameterAttachment> scaleAttachment;
     std::unique_ptr<juce::ComboBoxParameterAttachment> intensityAttachment;

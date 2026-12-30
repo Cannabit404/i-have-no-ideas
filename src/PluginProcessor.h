@@ -5,6 +5,7 @@
 #include "Generator.h"
 #include "Pattern.h"
 #include "Scale.h"
+#include "StylePresets.h"
 
 #include <atomic>
 #include <vector>
@@ -30,6 +31,7 @@ public:
     static constexpr auto paramGenScale       = "genScale";
     static constexpr auto paramGenIntensity   = "genIntensity";
     static constexpr auto paramPatternSteps   = "patternSteps";
+    static constexpr auto paramGenStyle       = "genStyle";
 
     IHaveNoIdeasProcessor();
     ~IHaveNoIdeasProcessor() override;
@@ -80,10 +82,12 @@ public:
     void randomizePattern();
     void evolvePattern();
     void clearPattern();
+    void applyStylePreset (int styleIndex);
 
     int getStoryGeneration() const noexcept { return storyGeneration.load (std::memory_order_relaxed); }
     int getSelectedRoot() const;
     int getSelectedScaleIndex() const;
+    const ihni::StylePreset* getCurrentStylePreset() const;
 
     juce::AudioProcessorValueTreeState& getAPVTS() noexcept { return apvts; }
 
@@ -102,6 +106,7 @@ private:
 
     void pushUndoStateLocked(); // patternLock must be held
     ihni::GenerateOptions currentGenerateOptions() const;
+    static int stepsToChoiceIndex (int steps);
 
     ihni::Pattern pattern;
     mutable juce::SpinLock patternLock;

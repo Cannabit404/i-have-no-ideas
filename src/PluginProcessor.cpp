@@ -402,6 +402,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout IHaveNoIdeasProcessor::creat
     params.push_back (std::make_unique<juce::AudioParameterChoice> (
         paramPatternSteps, "Pattern Length", juce::StringArray { "8", "16", "32", "64" }, 1));
 
+    params.push_back (std::make_unique<juce::AudioParameterChoice> (
+        paramGenStyle, "Style", ihni::getStyleNames(), 0));
+
     return { params.begin(), params.end() };
 }
 
@@ -555,8 +558,7 @@ void IHaveNoIdeasProcessor::undoPattern()
     // Keep the Steps dropdown in sync with the restored pattern length.
     if (auto* v = dynamic_cast<juce::AudioParameterChoice*> (apvts.getParameter (paramPatternSteps)))
     {
-        const int steps = pattern.getNumSteps();
-        const int index = steps == 8 ? 0 : steps == 16 ? 1 : steps == 32 ? 2 : steps == 64 ? 3 : -1;
+        const int index = stepsToChoiceIndex (pattern.getNumSteps());
 
         if (index >= 0 && index != v->getIndex())
             v->setValueNotifyingHost (v->convertTo0to1 ((float) index));
@@ -579,7 +581,57 @@ ihni::GenerateOptions IHaveNoIdeasProcessor::currentGenerateOptions() const
     opts.scaleIndex = ihni::clampScaleIndex (readChoice (paramGenScale));
     opts.intensity = juce::jlimit (0, 2, readChoice (paramGenIntensity));
     opts.generation = storyGeneration.load (std::memory_order_relaxed);
+    opts.style = ihni::findStyleByIndex (readChoice (paramGenStyle));
     return opts;
+}
+
+const ihni::StylePreset* IHaveNoIdeasProcessor::getCurrentStylePreset() const
+{
+    if (const auto* v = apvts.getRawParameterValue (paramGenStyle))
+        return ihni::findStyleByIndex (static_cast<int> (std::lround (v->load (std::memory_order_relaxed))));
+
+    return nullptr;
+}
+
+int IHaveNoIdeasProcessor::stepsToChoiceIndex (int steps)
+{
+    return steps == 8 ? 0 : steps == 16 ? 1 : steps == 32 ? 2 : steps == 64 ? 3 : -1;
+}
+
+void IHaveNoIdeasProcessor::applyStylePreset (int styleIndex)
+{
+    const auto& styles = ihni::getStyleList();
+    const int index = ihni::clampStyleIndex (styleIndex);
+
+    if (index <= 0 || index >= static_cast<int> (styles.size()))
+        return; // "Off": nothing to apply, settings stay as they are
+
+    const auto& preset = styles[static_cast<size_t> (index)];
+
+    pushUndo();
+
+    {
+        const juce::SpinLock::ScopedLockType lock (patternLock);
+        pattern.prepare (preset.steps); // fresh empty canvas of the right length
+    }
+
+    // Push the preset's settings into the parameters; the editor dropdowns
+    // follow automatically through their attachments.
+    const auto setChoice = [this] (const char* id, int value)
+    {
+        if (auto* v = dynamic_cast<juce::AudioParameterChoice*> (apvts.getParameter (id)))
+            v->setValueNotifyingHost (v->convertTo0to1 (static_cast<float> (value)));
+    };
+
+    setChoice (paramGenRoot, preset.root);
+    setChoice (paramGenScale, preset.scaleIndex);
+    setChoice (paramGenIntensity, preset.intensity);
+
+    const int stepsChoice = stepsToChoiceIndex (preset.steps);
+    if (stepsChoice >= 0)
+        setChoice (paramPatternSteps, stepsChoice); // no-op rebuild: pattern already prepared
+
+    patternVersion.fetch_add (1, std::memory_order_relaxed);
 }
 
 void IHaveNoIdeasProcessor::randomizePattern()
@@ -636,7 +688,16 @@ int IHaveNoIdeasProcessor::getSelectedScaleIndex() const
 
 void IHaveNoIdeasProcessor::parameterChanged (const juce::String& parameterID, float newValue)
 {
-    if (parameterID != paramPatternSteps || isLoadingState.load (std::memory_order_relaxed))
+    if (isLoadingState.load (std::memory_order_relaxed))
+        return;
+
+    if (parameterID == paramGenStyle)
+    {
+        applyStylePreset (static_cast<int> (std::lround (newValue)));
+        return;
+    }
+
+    if (parameterID != paramPatternSteps)
         return;
 
     const int steps = juce::jlimit (1, ihni::Pattern::maxSteps, static_cast<int> (std::lround (newValue)));

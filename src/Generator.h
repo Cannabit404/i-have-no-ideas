@@ -2,6 +2,7 @@
 
 #include "Pattern.h"
 #include "Scale.h"
+#include "StylePresets.h"
 
 #include <juce_core/juce_core.h>
 
@@ -17,6 +18,7 @@ struct GenerateOptions
     int scaleIndex = 0;   // index into getScaleList()
     int intensity = 1;    // 0 = low, 1 = medium, 2 = high
     int generation = 0;   // evolutions so far — drives the story arc
+    const StylePreset* style = nullptr; // nullptr = neutral, intensity-based
 };
 
 /** Note-per-step density used by the randomizer. */
@@ -42,14 +44,27 @@ inline std::vector<int> buildPitchPool (int root, int scaleIndex, int minPitch, 
     return pool;
 }
 
-/** Pitch pool used by both generators: scale notes in the editable grid range,
+/** Pitch pool used by both generators: scale notes in the requested range,
  *  with a chromatic fallback so the generators never run empty. */
-inline std::vector<int> getGeneratorPool (const GenerateOptions& opts)
+inline std::vector<int> getGeneratorPool (int root, int scaleIndex, int minPitch, int maxPitch)
 {
-    auto pool = buildPitchPool (opts.root, opts.scaleIndex, 24, 60);
+    auto pool = buildPitchPool (root, scaleIndex, minPitch, maxPitch);
     if (pool.empty())
         pool = buildPitchPool (0, 6, 24, 60); // chromatic fallback
     return pool;
+}
+
+/** Preferred pitch range for generation: the style's range, clipped to the grid. */
+inline void getGeneratorRange (const GenerateOptions& opts, int& minPitch, int& maxPitch)
+{
+    minPitch = 24;
+    maxPitch = 60;
+
+    if (opts.style != nullptr)
+    {
+        minPitch = juce::jmax (minPitch, opts.style->minPitch);
+        maxPitch = juce::jmin (maxPitch, opts.style->maxPitch);
+    }
 }
 
 namespace detail
@@ -87,7 +102,10 @@ inline void randomizePattern (Pattern& p, juce::Random& rng, const GenerateOptio
 {
     constexpr int gridMin = 24, gridMax = 60;
 
-    const auto pool = getGeneratorPool (opts);
+    int rangeMin = gridMin, rangeMax = gridMax;
+    getGeneratorRange (opts, rangeMin, rangeMax);
+
+    const auto pool = getGeneratorPool (opts.root, opts.scaleIndex, rangeMin, rangeMax);
 
     // Bass-oriented sub-pool for anchor notes.
     std::vector<int> bassPool;
@@ -119,6 +137,8 @@ inline void randomizePattern (Pattern& p, juce::Random& rng, const GenerateOptio
         else
             ++poolIndex;
 
+    const float leapChance = opts.style != nullptr ? opts.style->octaveLeapChance : 0.15f;
+
     for (int i = 1; i < motifSize; ++i)
     {
         int delta = 1 + rng.nextInt (3);
@@ -127,7 +147,7 @@ inline void randomizePattern (Pattern& p, juce::Random& rng, const GenerateOptio
 
         poolIndex = juce::jlimit (0, static_cast<int> (pool.size()) - 1, poolIndex + delta);
 
-        if (rng.nextFloat() < 0.15f) // occasional octave leap
+        if (rng.nextFloat() < leapChance) // occasional octave leap
             poolIndex = juce::jlimit (0, static_cast<int> (pool.size()) - 1, poolIndex + (rng.nextBool() ? 7 : -7));
 
         motif.push_back (pool[static_cast<size_t> (poolIndex)]);
@@ -136,7 +156,10 @@ inline void randomizePattern (Pattern& p, juce::Random& rng, const GenerateOptio
     p.clear();
 
     const int numSteps = p.getNumSteps();
-    const float density = getDensityForIntensity (opts.intensity);
+    const float density = opts.style != nullptr ? opts.style->density
+                                                : getDensityForIntensity (opts.intensity);
+    const float accent = opts.style != nullptr ? opts.style->accentStrength : 0.5f;
+    const float fifthChance = opts.style != nullptr ? opts.style->fifthChance : 0.15f;
 
     for (int step = 0; step < numSteps; ++step)
     {
@@ -164,29 +187,42 @@ inline void randomizePattern (Pattern& p, juce::Random& rng, const GenerateOptio
         else
             pitch = motif.front() + 12;
 
-        pitch = juce::jlimit (gridMin, gridMax, pitch);
+        pitch = juce::jlimit (rangeMin, rangeMax, pitch);
 
-        // Velocity: accents on beats, humanized elsewhere.
+        // Velocity: accents on beats, humanized elsewhere. The style's accent
+        // strength controls how pronounced the beats are.
         float velocity;
         if (isBarStart)
             velocity = 1.0f;
         else if (isBeat)
-            velocity = 0.80f + rng.nextFloat() * 0.15f;
+            velocity = (0.72f + 0.20f * accent) + rng.nextFloat() * 0.12f;
         else
-            velocity = 0.55f + rng.nextFloat() * 0.20f;
+            velocity = (0.62f - 0.18f * accent) + rng.nextFloat() * 0.16f;
         velocity = juce::jlimit (0.30f, 1.0f, velocity);
 
-        // Gate: mostly full length, occasional staccato off-beats.
-        float gate = 0.85f + rng.nextFloat() * 0.15f;
-        if (! isBeat && rng.nextFloat() < 0.35f)
-            gate = 0.40f + rng.nextFloat() * 0.25f;
+        // Gate: style-driven — staccato or long, with human jitter.
+        float gate;
+        const bool shortGate = opts.style != nullptr
+                                   ? rng.nextFloat() < opts.style->gateShortChance
+                                   : (! isBeat && rng.nextFloat() < 0.35f);
+
+        if (shortGate)
+            gate = opts.style != nullptr
+                       ? opts.style->gateShortMin
+                             + rng.nextFloat() * (opts.style->gateShortMax - opts.style->gateShortMin)
+                       : 0.40f + rng.nextFloat() * 0.25f;
+        else
+            gate = opts.style != nullptr
+                       ? opts.style->gateLongMin
+                             + rng.nextFloat() * (opts.style->gateLongMax - opts.style->gateLongMin)
+                       : 0.85f + rng.nextFloat() * 0.15f;
 
         p.addNote (step, pitch, velocity, gate);
 
         // Occasional fifth above on inner beats — light polyphony.
-        if (isBeat && ! isBarStart && rng.nextFloat() < 0.15f)
+        if (isBeat && ! isBarStart && rng.nextFloat() < fifthChance)
         {
-            const int fifth = juce::jlimit (gridMin, gridMax, pitch + 7);
+            const int fifth = juce::jlimit (rangeMin, rangeMax, pitch + 7);
             if (fifth != pitch)
                 p.addNote (step, fifth, velocity * 0.65f, gate * 0.8f);
         }
@@ -216,7 +252,11 @@ inline void evolvePattern (Pattern& p, juce::Random& rng, const GenerateOptions&
     }
 
     constexpr int gridMin = 24, gridMax = 60;
-    const auto pool = getGeneratorPool (opts);
+
+    int rangeMin = gridMin, rangeMax = gridMax;
+    getGeneratorRange (opts, rangeMin, rangeMax);
+
+    const auto pool = getGeneratorPool (opts.root, opts.scaleIndex, rangeMin, rangeMax);
     const int numSteps = juce::jmax (1, p.getNumSteps());
 
     const int opCount = 1 + juce::jlimit (0, 2, opts.intensity) + (rng.nextBool() ? 1 : 0);
@@ -254,7 +294,7 @@ inline void evolvePattern (Pattern& p, juce::Random& rng, const GenerateOptions&
             }
             case 1: // Octave jump.
             {
-                const int target = juce::jlimit (gridMin, gridMax,
+                const int target = juce::jlimit (rangeMin, rangeMax,
                                                  note.pitch + (rng.nextBool() ? 12 : -12));
                 if (target != note.pitch)
                     note.pitch = target;
@@ -271,7 +311,7 @@ inline void evolvePattern (Pattern& p, juce::Random& rng, const GenerateOptions&
                     if (std::abs (candidate - note.pitch) < std::abs (nearest - note.pitch))
                         nearest = candidate;
 
-                int target = juce::jlimit (gridMin, gridMax, nearest + (rng.nextInt (5) - 2));
+                int target = juce::jlimit (rangeMin, rangeMax, nearest + (rng.nextInt (5) - 2));
                 int snapped = pool.front();
                 for (const auto candidate : pool)
                     if (std::abs (candidate - target) < std::abs (snapped - target))
