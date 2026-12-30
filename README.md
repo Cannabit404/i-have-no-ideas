@@ -61,13 +61,15 @@ A Standalone executable is built alongside for quick UI/logic testing.
 - [x] **M5** — Effects strip: swing, gate macro, velocity amount, humanize,
       probability, octave shift, pitch range filter (all real-time, non-destructive,
       automatable parameters + FX row in the editor)
-- [ ] **M6** — Preset save/load, custom presets, polish
+- [x] **M6** — User presets: save/load/delete full state (pattern + settings + FX)
+      as JSON files in `%APPDATA%/Cannabit/I Have No Ideas/Presets`, inline save
+      panel, Ctrl+Z undo, tooltips, polish
 
 ## Editor
 
 Resizable window (760×420 … 1920×1200, corner resizer or host resize):
 
-- **Toolbar row 1:** Randomize · Evolve · Undo · Clear · Preview toggle
+- **Toolbar row 1:** Randomize · Evolve · Undo · Clear · preset combo + Save/Del · Preview toggle
 - **Toolbar row 2:** Style · Root · Scale · Strength (mutation intensity) · Steps dropdowns
 - **FX row:** Swing · Gate · Vel · Rndm (humanize) · Prob · Oct knobs + Lo/Hi
   pitch-range dropdowns — all applied at trigger time, none destructive,

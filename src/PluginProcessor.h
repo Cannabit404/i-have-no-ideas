@@ -100,6 +100,13 @@ public:
     int getSelectedScaleIndex() const;
     const ihni::StylePreset* getCurrentStylePreset() const;
 
+    // User presets (message thread): full state snapshots on disk.
+    static juce::File getPresetsDirectory();
+    juce::StringArray getUserPresetNames();
+    void saveUserPreset (const juce::String& name);
+    bool loadUserPreset (const juce::String& name);
+    void deleteUserPreset (const juce::String& name);
+
     juce::AudioProcessorValueTreeState& getAPVTS() noexcept { return apvts; }
 
     int getCurrentStep() const noexcept { return currentStep.load (std::memory_order_relaxed); }
@@ -121,6 +128,8 @@ private:
     void pushUndoStateLocked(); // patternLock must be held
     ihni::GenerateOptions currentGenerateOptions() const;
     static int stepsToChoiceIndex (int steps);
+    void writeStateTo (juce::MemoryBlock& destData);
+    static juce::String sanitizePresetName (const juce::String& name);
 
     ihni::Pattern pattern;
     mutable juce::SpinLock patternLock;

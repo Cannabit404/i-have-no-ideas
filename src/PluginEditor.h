@@ -73,8 +73,8 @@ private:
 
 /**
  * The plugin editor window: toolbar with buttons and dropdowns on top,
- * piano roll in the middle, status strip at the bottom. Resizable between
- * 640x380 and 1920x1200 (corner resizer + host resizing).
+ * piano roll in the middle, FX row, status strip at the bottom. Resizable
+ * between 760x420 and 1920x1200 (corner resizer + host resizing).
  */
 class PluginEditor : public juce::AudioProcessorEditor, public juce::Timer
 {
@@ -84,8 +84,16 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
     void timerCallback() override;
+    bool keyPressed (const juce::KeyPress&) override;
 
 private:
+    void refreshPresetCombo();
+    void openSavePanel();
+    void closeSavePanel();
+    void savePresetFromPanel();
+    void layoutSavePanel();
+    juce::Rectangle<int> getSavePanelBounds() const;
+
     IHaveNoIdeasProcessor& ownerProcessor;
     PatternGridComponent grid;
 
@@ -95,6 +103,27 @@ private:
     juce::TextButton undoButton { "Undo" };
     juce::TextButton clearButton { "Clear" };
     juce::ToggleButton previewToggle { "Preview" };
+
+    // Preset management (row 1, between the actions and the preview toggle).
+    juce::ComboBox presetCombo;
+    juce::TextButton savePresetButton { "Save" };
+    juce::TextButton deletePresetButton { "Del" };
+
+    // Inline save panel (overlay while open).
+    class PanelBackground : public juce::Component
+    {
+    public:
+        std::function<void()> onBackgroundClick;
+        void mouseDown (const juce::MouseEvent&) override { if (onBackgroundClick) onBackgroundClick(); }
+    };
+
+    PanelBackground savePanelBg;
+    juce::Component savePanelBox; // swallows clicks inside the panel
+    juce::Label savePanelTitle;
+    juce::TextEditor presetNameEditor;
+    juce::TextButton savePanelOkButton { "Save" };
+    juce::TextButton savePanelCancelButton { "Cancel" };
+    bool savePanelOpen = false;
 
     // Toolbar row 2: generation options.
     juce::Label styleLabel;

@@ -302,7 +302,9 @@ PluginEditor::PluginEditor (IHaveNoIdeasProcessor& audioProcessor)
     setResizable (true, true); // host may resize + bottom-right corner resizer
     setResizeLimits (760, 420, 1920, 1200);
     setSize (900, 540);
+    setWantsKeyboardFocus (true); // for Ctrl+Z / Escape handling
 
+    addAndMakeVisible (grid);
     addAndMakeVisible (randomizeButton);
     addAndMakeVisible (evolveButton);
     addAndMakeVisible (undoButton);
@@ -334,12 +336,65 @@ PluginEditor::PluginEditor (IHaveNoIdeasProcessor& audioProcessor)
     addAndMakeVisible (rangeLowCombo);
     addAndMakeVisible (rangeHighLabel);
     addAndMakeVisible (rangeHighCombo);
+    addAndMakeVisible (presetCombo);
+    addAndMakeVisible (savePresetButton);
+    addAndMakeVisible (deletePresetButton);
+
+    // Save panel: added last so it sits on top of everything.
+    savePanelBg.setVisible (false);
+    savePanelBg.onBackgroundClick = [this] { closeSavePanel(); };
+    savePanelBg.addAndMakeVisible (savePanelBox);
+    savePanelBg.addAndMakeVisible (savePanelTitle);
+    savePanelBg.addAndMakeVisible (presetNameEditor);
+    savePanelBg.addAndMakeVisible (savePanelOkButton);
+    savePanelBg.addAndMakeVisible (savePanelCancelButton);
+    addAndMakeVisible (savePanelBg);
+
+    savePanelTitle.setText ("Save preset as:", juce::dontSendNotification);
+    savePanelTitle.setColour (juce::Label::textColourId, juce::Colour (0xffcccccc));
+    savePanelTitle.setFont (juce::Font (juce::FontOptions (12.0f).withStyle ("Bold")));
+
+    presetNameEditor.setFont (juce::Font (juce::FontOptions (13.0f)));
+    presetNameEditor.setJustification (juce::Justification::centredLeft);
+    presetNameEditor.onReturnKey = [this] { savePresetFromPanel(); };
+
+    randomizeButton.setTooltip ("Generate a new random sequence from Root/Scale/Strength");
+    evolveButton.setTooltip ("Mutate the pattern a little — every third evolution replays the first bar");
+    undoButton.setTooltip ("Undo the last change (Ctrl+Z)");
+    clearButton.setTooltip ("Remove all notes");
+    previewToggle.setTooltip ("Built-in preview synth");
+    presetCombo.setTooltip ("Load a user preset");
+    savePresetButton.setTooltip ("Save pattern + all settings as a user preset");
+    deletePresetButton.setTooltip ("Delete the selected user preset");
+    swingSlider.setTooltip ("Swing: odd 16th notes fire late (shuffle)");
+    gateSlider.setTooltip ("Gate length of every note");
+    velSlider.setTooltip ("Velocity scale");
+    humanSlider.setTooltip ("Random velocity variation per note");
+    probSlider.setTooltip ("Per-step play probability");
+    octaveSlider.setTooltip ("Global octave shift");
+    rangeLowCombo.setTooltip ("Lowest pitch that plays");
+    rangeHighCombo.setTooltip ("Highest pitch that plays");
 
     randomizeButton.onClick = [this] { ownerProcessor.randomizePattern(); };
     evolveButton.onClick = [this] { ownerProcessor.evolvePattern(); };
     undoButton.onClick = [this] { ownerProcessor.undoPattern(); };
     clearButton.onClick = [this] { ownerProcessor.clearPattern(); };
     undoButton.setEnabled (ownerProcessor.canUndo());
+
+    presetCombo.onChange = [this] { ownerProcessor.loadUserPreset (presetCombo.getText()); };
+    savePresetButton.onClick = [this] { openSavePanel(); };
+    savePanelOkButton.onClick = [this] { savePresetFromPanel(); };
+    savePanelCancelButton.onClick = [this] { closeSavePanel(); };
+    deletePresetButton.onClick = [this]
+    {
+        const auto name = presetCombo.getText();
+        if (name.isNotEmpty() && ! name.startsWith ("("))
+            ownerProcessor.deleteUserPreset (name);
+
+        refreshPresetCombo();
+    };
+
+    refreshPresetCombo();
 
     previewToggle.setClickingTogglesState (true);
 
@@ -493,6 +548,19 @@ void PluginEditor::paint (juce::Graphics& g)
 
     g.drawText (statusRight, 250, getHeight() - 18, juce::jmax (0, getWidth() - 262), 14,
                 juce::Justification::right, false);
+
+    // Save panel overlay.
+    if (savePanelOpen)
+    {
+        g.setColour (juce::Colour (0x99000000));
+        g.fillRect (getLocalBounds());
+
+        const auto panel = getSavePanelBounds().toFloat();
+        g.setColour (juce::Colour (0xff2a2a2a));
+        g.fillRoundedRectangle (panel, 6.0f);
+        g.setColour (juce::Colour (0xff5a5a5a));
+        g.drawRoundedRectangle (panel.reduced (0.5f), 6.0f, 1.0f);
+    }
 }
 
 void PluginEditor::resized()
@@ -507,7 +575,7 @@ void PluginEditor::resized()
     area = area.reduced (8, 0);
     grid.setBounds (area.withTrimmedBottom (22).reduced (0, 3));
 
-    // Row 1: actions on the left, preview toggle on the right.
+    // Row 1: actions on the left, presets + preview toggle on the right.
     auto r = toolRow1.reduced (10, 5);
     randomizeButton.setBounds (r.removeFromLeft (92));
     r.removeFromLeft (6);
@@ -516,7 +584,14 @@ void PluginEditor::resized()
     undoButton.setBounds (r.removeFromLeft (68));
     r.removeFromLeft (6);
     clearButton.setBounds (r.removeFromLeft (68));
+    r.removeFromLeft (16);
     previewToggle.setBounds (r.removeFromRight (84));
+    r.removeFromRight (10);
+    deletePresetButton.setBounds (r.removeFromRight (44));
+    r.removeFromRight (6);
+    savePresetButton.setBounds (r.removeFromRight (56));
+    r.removeFromRight (6);
+    presetCombo.setBounds (r.removeFromRight (150));
 
     // Row 2: label + dropdown pairs.
     auto r2 = toolRow2.reduced (10, 4);
@@ -562,11 +637,128 @@ void PluginEditor::resized()
 
     placeFxDropdown (rangeLowCombo, rangeLowLabel, 62);
     placeFxDropdown (rangeHighCombo, rangeHighLabel, 62);
+
+    // Save panel overlay.
+    savePanelBg.setVisible (savePanelOpen);
+    if (savePanelOpen)
+    {
+        savePanelBg.setBounds (getLocalBounds());
+        layoutSavePanel();
+    }
 }
 
 void PluginEditor::timerCallback()
 {
     undoButton.setEnabled (ownerProcessor.canUndo());
     repaint();
+}
+
+//==============================================================================
+// Preset management UI
+//==============================================================================
+void PluginEditor::refreshPresetCombo()
+{
+    const auto names = ownerProcessor.getUserPresetNames();
+
+    presetCombo.clear (juce::dontSendNotification);
+    presetCombo.addItemList (names, 1);
+
+    const bool hasPresets = names.size() > 0;
+    presetCombo.setEnabled (hasPresets);
+    deletePresetButton.setEnabled (hasPresets);
+
+    if (hasPresets)
+        presetCombo.setSelectedItemIndex (0, juce::dontSendNotification);
+    else
+        presetCombo.setText ("(no presets)", juce::dontSendNotification);
+}
+
+void PluginEditor::openSavePanel()
+{
+    const auto names = ownerProcessor.getUserPresetNames();
+    presetNameEditor.setText ("Pattern " + juce::String (names.size() + 1), false);
+
+    savePanelOpen = true;
+    savePanelBg.setVisible (true);
+    savePanelBg.toFront (false);
+    layoutSavePanel();
+
+    presetNameEditor.grabKeyboardFocus();
+    repaint();
+}
+
+void PluginEditor::closeSavePanel()
+{
+    savePanelOpen = false;
+    savePanelBg.setVisible (false);
+    repaint();
+}
+
+void PluginEditor::savePresetFromPanel()
+{
+    const auto name = presetNameEditor.getText().trim();
+
+    if (name.isNotEmpty())
+    {
+        ownerProcessor.saveUserPreset (name);
+        closeSavePanel();
+        refreshPresetCombo();
+
+        // Select the preset we just saved.
+        for (int i = 0; i < presetCombo.getNumItems(); ++i)
+            if (presetCombo.getItemText (i).equalsIgnoreCase (name))
+            {
+                presetCombo.setSelectedItemIndex (i, juce::dontSendNotification);
+                break;
+            }
+    }
+    else
+        closeSavePanel();
+}
+
+juce::Rectangle<int> PluginEditor::getSavePanelBounds() const
+{
+    return { getWidth() / 2 - 170, 120, 340, 100 };
+}
+
+void PluginEditor::layoutSavePanel()
+{
+    const auto panel = getSavePanelBounds();
+
+    savePanelBox.setBounds (panel);
+    savePanelTitle.setBounds (panel.reduced (14, 10).removeFromTop (16));
+    presetNameEditor.setBounds (panel.getX() + 14, panel.getY() + 32,
+                                panel.getWidth() - 28, 26);
+
+    auto buttons = panel.reduced (14, 64);
+    savePanelCancelButton.setBounds (buttons.removeFromLeft (84));
+    buttons.removeFromLeft (8);
+    savePanelOkButton.setBounds (buttons.removeFromLeft (84));
+}
+
+bool PluginEditor::keyPressed (const juce::KeyPress& key)
+{
+    if (savePanelOpen)
+    {
+        if (key.getKeyCode() == juce::KeyPress::escapeKey)
+        {
+            closeSavePanel();
+            return true;
+        }
+        return false;
+    }
+
+    if (key.getModifiers().isCtrlDown())
+    {
+        const auto character = key.getTextCharacter();
+        if (character == 'z' || character == 'Z'
+            || key.getKeyCode() == 'z' || key.getKeyCode() == 'Z')
+        {
+            ownerProcessor.undoPattern();
+            return true;
+        }
+    }
+
+    return false;
 }
 } // namespace ihni

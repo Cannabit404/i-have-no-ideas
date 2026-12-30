@@ -585,6 +585,11 @@ juce::AudioProcessorValueTreeState::ParameterLayout IHaveNoIdeasProcessor::creat
 // ----------------------------------------------------------------------
 void IHaveNoIdeasProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
+    writeStateTo (destData);
+}
+
+void IHaveNoIdeasProcessor::writeStateTo (juce::MemoryBlock& destData)
+{
     const juce::SpinLock::ScopedLockType lock (patternLock);
 
     juce::DynamicObject::Ptr root (new juce::DynamicObject());
@@ -885,6 +890,82 @@ void IHaveNoIdeasProcessor::parameterChanged (const juce::String& parameterID, f
     }
 
     patternVersion.fetch_add (1, std::memory_order_relaxed);
+}
+
+// ----------------------------------------------------------------------
+// User presets (message thread)
+// ----------------------------------------------------------------------
+juce::File IHaveNoIdeasProcessor::getPresetsDirectory()
+{
+    auto dir = juce::File::getSpecialLocation (juce::File::SpecialLocationType::userApplicationDataDirectory)
+                   .getChildFile ("Cannabit")
+                   .getChildFile ("I Have No Ideas")
+                   .getChildFile ("Presets");
+
+    dir.createDirectory();
+    return dir;
+}
+
+juce::String IHaveNoIdeasProcessor::sanitizePresetName (const juce::String& raw)
+{
+    juce::String out;
+
+    for (const auto c : raw)
+    {
+        const bool isBad = c == '<' || c == '>' || c == ':' || c == '"' || c == '/'
+                        || c == '\\' || c == '|' || c == '?' || c == '*' || c == '.';
+        out << (isBad ? '_' : c);
+    }
+
+    out = out.trim();
+    return out.isEmpty() ? juce::String ("Preset") : out;
+}
+
+juce::StringArray IHaveNoIdeasProcessor::getUserPresetNames()
+{
+    juce::StringArray names;
+
+    const auto files = getPresetsDirectory().findChildFiles (juce::File::findFiles, "*.json");
+
+    for (const auto& file : files)
+        names.add (file.getFileNameWithoutExtension());
+
+    names.sort (false);
+    return names;
+}
+
+void IHaveNoIdeasProcessor::saveUserPreset (const juce::String& name)
+{
+    const auto clean = sanitizePresetName (name);
+    if (clean.isEmpty())
+        return;
+
+    juce::MemoryBlock state;
+    writeStateTo (state);
+
+    getPresetsDirectory().getChildFile (clean + ".json").replaceWithData (state.getData(), state.getSize());
+}
+
+bool IHaveNoIdeasProcessor::loadUserPreset (const juce::String& name)
+{
+    const auto file = getPresetsDirectory().getChildFile (sanitizePresetName (name) + ".json");
+    if (! file.existsAsFile())
+        return false;
+
+    // Pattern-level undo before a preset replaces everything.
+    pushUndo();
+
+    juce::MemoryBlock data;
+    if (! file.loadFileAsData (data))
+        return false;
+
+    setStateInformation (data.getData(), static_cast<int> (data.getSize()));
+    return true;
+}
+
+void IHaveNoIdeasProcessor::deleteUserPreset (const juce::String& name)
+{
+    getPresetsDirectory().getChildFile (sanitizePresetName (name) + ".json").deleteFile();
 }
 
 // ----------------------------------------------------------------------

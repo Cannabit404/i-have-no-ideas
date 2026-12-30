@@ -289,6 +289,36 @@ int main ()
         check (foundLate43, "swing: step 11 delayed across block boundary");
     }
 
+    // 8) User preset round trip: save, destroy, load back, delete.
+    {
+        const auto presetName = juce::String ("FxTest Round Trip");
+
+        resetFx (proc);
+        proc.saveUserPreset (presetName);
+        bool found = false;
+        for (const auto& n : proc.getUserPresetNames())
+            if (n == presetName)
+                found = true;
+        check (found, "preset: saved file listed");
+
+        setParam (proc, IHaveNoIdeasProcessor::paramFxSwing, 33.0f);
+        proc.clearPattern();
+        check (proc.snapshotPattern().countNotes() == 0, "preset: pattern cleared");
+
+        check (proc.loadUserPreset (presetName), "preset: load succeeds");
+        check (proc.snapshotPattern().countNotes() >= 10, "preset: pattern restored");
+
+        if (const auto* v = proc.getAPVTS().getRawParameterValue (IHaveNoIdeasProcessor::paramFxSwing))
+            check (std::abs (v->load (std::memory_order_relaxed)) < 0.001f, "preset: fx param restored");
+
+        proc.deleteUserPreset (presetName);
+        found = false;
+        for (const auto& n : proc.getUserPresetNames())
+            if (n == presetName)
+                found = true;
+        check (! found, "preset: deleted");
+    }
+
     if (failures == 0)
         std::printf ("FX TEST OK\n");
     else
