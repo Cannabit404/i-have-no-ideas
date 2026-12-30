@@ -2,7 +2,9 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
+#include "Generator.h"
 #include "Pattern.h"
+#include "Scale.h"
 
 #include <atomic>
 #include <vector>
@@ -16,13 +18,18 @@
  * (route your synth track's "MIDI From" to this track), and a small built-in
  * preview synth makes patterns audible without any routing.
  */
-class IHaveNoIdeasProcessor : public juce::AudioProcessor
+class IHaveNoIdeasProcessor : public juce::AudioProcessor,
+                              public juce::AudioProcessorValueTreeState::Listener
 {
 public:
     // Parameter IDs
     static constexpr auto paramPreviewEnabled = "previewEnabled";
     static constexpr auto paramPreviewLevel   = "previewLevel";
     static constexpr auto paramPreviewCutoff  = "previewCutoff";
+    static constexpr auto paramGenRoot        = "genRoot";
+    static constexpr auto paramGenScale       = "genScale";
+    static constexpr auto paramGenIntensity   = "genIntensity";
+    static constexpr auto paramPatternSteps   = "patternSteps";
 
     IHaveNoIdeasProcessor();
     ~IHaveNoIdeasProcessor() override;
@@ -53,12 +60,32 @@ public:
     void getStateInformation (juce::MemoryBlock& destData) override;
     void setStateInformation (const void* data, int sizeInBytes) override;
 
+    /** Rebuilds the pattern when the host changes the Steps dropdown. */
+    void parameterChanged (const juce::String& parameterID, float newValue) override;
+
     // ------------------------------------------------------------------
     // Engine access for the editor (message thread)
     // ------------------------------------------------------------------
     ihni::Pattern snapshotPattern() const;
+
     void toggleNoteAt (int stepIndex, int pitch);
     void clearPitchEverywhere (int pitch);
+    void addNoteAt (int stepIndex, int pitch);
+    void removeNoteAt (int stepIndex, int pitch);
+
+    // Generation + editing (message thread)
+    void pushUndo();
+    bool canUndo() const noexcept { return ! undoStack.empty(); }
+    void undoPattern();
+    void randomizePattern();
+    void evolvePattern();
+    void clearPattern();
+
+    int getStoryGeneration() const noexcept { return storyGeneration.load (std::memory_order_relaxed); }
+    int getSelectedRoot() const;
+    int getSelectedScaleIndex() const;
+
+    juce::AudioProcessorValueTreeState& getAPVTS() noexcept { return apvts; }
 
     int getCurrentStep() const noexcept { return currentStep.load (std::memory_order_relaxed); }
     bool getIsTransportPlaying() const noexcept { return isTransportPlaying.load (std::memory_order_relaxed); }
@@ -73,11 +100,22 @@ private:
     void silenceEverything (juce::MidiBuffer& out) noexcept;
     void updatePreviewParameters() noexcept;
 
+    void pushUndoStateLocked(); // patternLock must be held
+    ihni::GenerateOptions currentGenerateOptions() const;
+
     ihni::Pattern pattern;
     mutable juce::SpinLock patternLock;
     std::atomic<int> patternVersion { 0 };
 
     juce::AudioProcessorValueTreeState apvts;
+
+    // Undo history (message thread only): pattern JSON snapshots.
+    std::vector<juce::String> undoStack;
+    static constexpr size_t maxUndoHistory = 48;
+
+    juce::Random rng; // message thread only (generators)
+    std::atomic<int> storyGeneration { 0 };
+    std::atomic<bool> isLoadingState { false };
 
     // Built-in preview synth
     juce::Synthesiser previewSynth;

@@ -149,6 +149,9 @@ IHaveNoIdeasProcessor::IHaveNoIdeasProcessor()
 {
     pattern = ihni::makeDemoPattern();
 
+    // The Steps dropdown rebuilds the pattern; everything else is read on demand.
+    apvts.addParameterListener (paramPatternSteps, this);
+
     previewSynth.setNoteStealingEnabled (true);
     previewSynth.addSound (new PreviewSound());
 
@@ -184,8 +187,8 @@ void IHaveNoIdeasProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
         midiMessages.addEvent (juce::MidiMessage::noteOff (midiChannel, pitch), 0);
     pendingNoteOffs.clear();
 
-    auto* playHead = getPlayHead();
-    const auto position = playHead != nullptr ? playHead->getPosition() : std::nullopt;
+    auto* hostPlayHead = getPlayHead();
+    const auto position = hostPlayHead != nullptr ? hostPlayHead->getPosition() : std::nullopt;
     const bool isPlaying = position.hasValue() && position->getIsPlaying();
 
     if (! isPlaying)
@@ -382,6 +385,23 @@ juce::AudioProcessorValueTreeState::ParameterLayout IHaveNoIdeasProcessor::creat
         paramPreviewCutoff, "Preview Cutoff",
         juce::NormalisableRange<float> (80.0f, 8000.0f, 1.0f, 0.3f), 3000.0f));
 
+    // Generation options (used by Randomize / Evolve and the grid's scale tint).
+    params.push_back (std::make_unique<juce::AudioParameterChoice> (
+        paramGenRoot, "Root Note", ihni::getNoteNames(), 0));
+
+    juce::StringArray scaleNames;
+    for (const auto& scale : ihni::getScaleList())
+        scaleNames.add (scale.name);
+
+    params.push_back (std::make_unique<juce::AudioParameterChoice> (
+        paramGenScale, "Scale", scaleNames, 0));
+
+    params.push_back (std::make_unique<juce::AudioParameterChoice> (
+        paramGenIntensity, "Strength", juce::StringArray { "Low", "Medium", "High" }, 1));
+
+    params.push_back (std::make_unique<juce::AudioParameterChoice> (
+        paramPatternSteps, "Pattern Length", juce::StringArray { "8", "16", "32", "64" }, 1));
+
     return { params.begin(), params.end() };
 }
 
@@ -395,6 +415,7 @@ void IHaveNoIdeasProcessor::getStateInformation (juce::MemoryBlock& destData)
     juce::DynamicObject::Ptr root (new juce::DynamicObject());
     root->setProperty ("pattern", pattern.toJson());
     root->setProperty ("params", apvts.state.createXml()->toString());
+    root->setProperty ("generation", storyGeneration.load (std::memory_order_relaxed));
 
     juce::MemoryOutputStream stream (destData, true);
     stream.writeString (juce::JSON::toString (juce::var (root.get()), true));
@@ -402,6 +423,10 @@ void IHaveNoIdeasProcessor::getStateInformation (juce::MemoryBlock& destData)
 
 void IHaveNoIdeasProcessor::setStateInformation (const void* data, int sizeInBytes)
 {
+    // While loading, the Steps parameter listener must not rebuild the pattern
+    // out from under the state we are about to restore.
+    isLoadingState.store (true, std::memory_order_relaxed);
+
     juce::MemoryInputStream stream (data, static_cast<size_t> (sizeInBytes), false);
     const auto json = stream.readString();
 
@@ -424,6 +449,10 @@ void IHaveNoIdeasProcessor::setStateInformation (const void* data, int sizeInByt
         patternVersion.fetch_add (1, std::memory_order_relaxed);
     }
 
+    if (obj != nullptr && obj->hasProperty ("generation"))
+        storyGeneration.store (juce::jlimit (0, 1000000, (int) obj->getProperty ("generation")),
+                               std::memory_order_relaxed);
+
     if (obj != nullptr && obj->hasProperty ("params"))
     {
         if (const auto xml = juce::XmlDocument::parse (obj->getProperty ("params").toString());
@@ -432,6 +461,8 @@ void IHaveNoIdeasProcessor::setStateInformation (const void* data, int sizeInByt
             apvts.replaceState (juce::ValueTree::fromXml (*xml));
         }
     }
+
+    isLoadingState.store (false, std::memory_order_relaxed);
 }
 
 // ----------------------------------------------------------------------
@@ -458,6 +489,166 @@ void IHaveNoIdeasProcessor::clearPitchEverywhere (int pitch)
     {
         const juce::SpinLock::ScopedLockType lock (patternLock);
         pattern.clearPitch (pitch);
+    }
+
+    patternVersion.fetch_add (1, std::memory_order_relaxed);
+}
+
+void IHaveNoIdeasProcessor::addNoteAt (int stepIndex, int pitch)
+{
+    {
+        const juce::SpinLock::ScopedLockType lock (patternLock);
+
+        if (! pattern.hasNoteAt (stepIndex, pitch))
+            pattern.addNote (stepIndex, pitch, 0.85f);
+        else
+            return;
+    }
+
+    patternVersion.fetch_add (1, std::memory_order_relaxed);
+}
+
+void IHaveNoIdeasProcessor::removeNoteAt (int stepIndex, int pitch)
+{
+    {
+        const juce::SpinLock::ScopedLockType lock (patternLock);
+
+        if (! pattern.removeNote (stepIndex, pitch))
+            return;
+    }
+
+    patternVersion.fetch_add (1, std::memory_order_relaxed);
+}
+
+// ----------------------------------------------------------------------
+// Generation + undo (message thread)
+// ----------------------------------------------------------------------
+void IHaveNoIdeasProcessor::pushUndo()
+{
+    const juce::SpinLock::ScopedLockType lock (patternLock);
+    pushUndoStateLocked();
+}
+
+void IHaveNoIdeasProcessor::pushUndoStateLocked()
+{
+    undoStack.push_back (pattern.toJson());
+
+    if (undoStack.size() > maxUndoHistory)
+        undoStack.erase (undoStack.begin());
+}
+
+void IHaveNoIdeasProcessor::undoPattern()
+{
+    if (undoStack.empty())
+        return;
+
+    const auto json = undoStack.back();
+    undoStack.pop_back();
+
+    {
+        const juce::SpinLock::ScopedLockType lock (patternLock);
+
+        if (! pattern.fromJson (json))
+            pattern = ihni::makeDemoPattern();
+    }
+
+    // Keep the Steps dropdown in sync with the restored pattern length.
+    if (auto* v = dynamic_cast<juce::AudioParameterChoice*> (apvts.getParameter (paramPatternSteps)))
+    {
+        const int steps = pattern.getNumSteps();
+        const int index = steps == 8 ? 0 : steps == 16 ? 1 : steps == 32 ? 2 : steps == 64 ? 3 : -1;
+
+        if (index >= 0 && index != v->getIndex())
+            v->setValueNotifyingHost (v->convertTo0to1 ((float) index));
+    }
+
+    patternVersion.fetch_add (1, std::memory_order_relaxed);
+}
+
+ihni::GenerateOptions IHaveNoIdeasProcessor::currentGenerateOptions() const
+{
+    const auto readChoice = [this] (const char* id) -> int
+    {
+        if (const auto* v = apvts.getRawParameterValue (id))
+            return juce::jlimit (0, 1000, static_cast<int> (std::lround (v->load (std::memory_order_relaxed))));
+        return 0;
+    };
+
+    ihni::GenerateOptions opts;
+    opts.root = juce::jlimit (0, 11, readChoice (paramGenRoot));
+    opts.scaleIndex = ihni::clampScaleIndex (readChoice (paramGenScale));
+    opts.intensity = juce::jlimit (0, 2, readChoice (paramGenIntensity));
+    opts.generation = storyGeneration.load (std::memory_order_relaxed);
+    return opts;
+}
+
+void IHaveNoIdeasProcessor::randomizePattern()
+{
+    const auto opts = currentGenerateOptions();
+
+    {
+        const juce::SpinLock::ScopedLockType lock (patternLock);
+        pushUndoStateLocked();
+        ihni::randomizePattern (pattern, rng, opts);
+    }
+
+    patternVersion.fetch_add (1, std::memory_order_relaxed);
+}
+
+void IHaveNoIdeasProcessor::evolvePattern()
+{
+    const auto opts = currentGenerateOptions();
+
+    {
+        const juce::SpinLock::ScopedLockType lock (patternLock);
+        pushUndoStateLocked();
+        ihni::evolvePattern (pattern, rng, opts);
+    }
+
+    storyGeneration.fetch_add (1, std::memory_order_relaxed);
+    patternVersion.fetch_add (1, std::memory_order_relaxed);
+}
+
+void IHaveNoIdeasProcessor::clearPattern()
+{
+    {
+        const juce::SpinLock::ScopedLockType lock (patternLock);
+        pushUndoStateLocked();
+        pattern.clear();
+    }
+
+    patternVersion.fetch_add (1, std::memory_order_relaxed);
+}
+
+int IHaveNoIdeasProcessor::getSelectedRoot() const
+{
+    if (const auto* v = apvts.getRawParameterValue (paramGenRoot))
+        return juce::jlimit (0, 11, static_cast<int> (std::lround (v->load (std::memory_order_relaxed))));
+    return 0;
+}
+
+int IHaveNoIdeasProcessor::getSelectedScaleIndex() const
+{
+    if (const auto* v = apvts.getRawParameterValue (paramGenScale))
+        return ihni::clampScaleIndex (static_cast<int> (std::lround (v->load (std::memory_order_relaxed))));
+    return 0;
+}
+
+void IHaveNoIdeasProcessor::parameterChanged (const juce::String& parameterID, float newValue)
+{
+    if (parameterID != paramPatternSteps || isLoadingState.load (std::memory_order_relaxed))
+        return;
+
+    const int steps = juce::jlimit (1, ihni::Pattern::maxSteps, static_cast<int> (std::lround (newValue)));
+
+    {
+        const juce::SpinLock::ScopedLockType lock (patternLock);
+
+        if (pattern.getNumSteps() == steps)
+            return;
+
+        pushUndoStateLocked();
+        pattern.prepare (steps);
     }
 
     patternVersion.fetch_add (1, std::memory_order_relaxed);

@@ -1,12 +1,17 @@
 #include "PluginEditor.h"
 #include "PluginProcessor.h"
 
+#include <cmath>
+
 namespace ihni
 {
+//==============================================================================
+// PatternGridComponent
 //==============================================================================
 PatternGridComponent::PatternGridComponent (IHaveNoIdeasProcessor& processorIn)
     : processor (processorIn)
 {
+    setMouseCursor (juce::MouseCursor::CrosshairCursor);
     startTimerHz (30);
 }
 
@@ -15,18 +20,6 @@ juce::Rectangle<int> PatternGridComponent::getGridBounds() const
     return { leftGutter, topMargin,
              getWidth() - leftGutter - rightMargin,
              getHeight() - topMargin - bottomMargin };
-}
-
-int PatternGridComponent::getStepWidth (int numSteps) const
-{
-    const auto bounds = getGridBounds();
-    return juce::jmax (1, bounds.getWidth() / juce::jmax (1, numSteps));
-}
-
-int PatternGridComponent::getRowHeight() const
-{
-    const auto bounds = getGridBounds();
-    return juce::jmax (1, bounds.getHeight() / (maxPitch - minPitch + 1));
 }
 
 void PatternGridComponent::refreshPatternCache()
@@ -40,20 +33,50 @@ void PatternGridComponent::refreshPatternCache()
     }
 }
 
-bool PatternGridComponent::pointToCell (juce::Point<int> p, int& stepIndex, int& pitch) const
+bool PatternGridComponent::pointToCell (juce::Point<float> p, int& stepIndex, int& pitch) const
 {
     const auto bounds = getGridBounds();
-    if (! bounds.contains (p))
+    const int numSteps = juce::jmax (1, cachedPattern.getNumSteps());
+    const int numRows = maxPitch - minPitch + 1;
+
+    // Float cell mapping — painting uses the exact same mapping, so the cell
+    // under the cursor is always the cell that gets edited, edge pixels included.
+    const float cellW = bounds.getWidth() / static_cast<float> (numSteps);
+    const float cellH = bounds.getHeight() / static_cast<float> (numRows);
+
+    const int col = static_cast<int> (std::floor ((p.getX() - static_cast<float> (bounds.getX())) / cellW));
+    const int rowFromTop = static_cast<int> (std::floor ((p.getY() - static_cast<float> (bounds.getY())) / cellH));
+
+    if (col < 0 || col >= numSteps || rowFromTop < 0 || rowFromTop >= numRows)
         return false;
 
-    const int numSteps = cachedPattern.getNumSteps();
-    const int stepWidth = getStepWidth (numSteps);
-    const int rowHeight = getRowHeight();
+    stepIndex = col;
+    pitch = maxPitch - rowFromTop;
+    return true;
+}
 
-    stepIndex = (p.getX() - bounds.getX()) / stepWidth;
-    pitch = maxPitch - (p.getY() - bounds.getY()) / rowHeight;
+void PatternGridComponent::applyStrokeCell (int stepIndex, int pitch)
+{
+    if (strokeEraseMode)
+        processor.removeNoteAt (stepIndex, pitch);
+    else
+        processor.addNoteAt (stepIndex, pitch);
+}
 
-    return stepIndex >= 0 && stepIndex < numSteps && pitch >= minPitch && pitch <= maxPitch;
+void PatternGridComponent::updateHover (juce::Point<int> p)
+{
+    int stepIndex = 0, pitch = 0;
+    const bool inside = pointToCell (p.toFloat(), stepIndex, pitch);
+
+    const int newStep = inside ? stepIndex : -1;
+    const int newPitch = inside ? pitch : -1;
+
+    if (newStep != hoverStep || newPitch != hoverPitch)
+    {
+        hoverStep = newStep;
+        hoverPitch = newPitch;
+        repaint();
+    }
 }
 
 void PatternGridComponent::mouseDown (const juce::MouseEvent& e)
@@ -61,13 +84,65 @@ void PatternGridComponent::mouseDown (const juce::MouseEvent& e)
     refreshPatternCache();
 
     int stepIndex = 0, pitch = 0;
-    if (! pointToCell (e.getPosition(), stepIndex, pitch))
+    if (! pointToCell (e.getPosition().toFloat(), stepIndex, pitch))
         return;
 
     if (e.mods.isRightButtonDown())
+    {
+        processor.pushUndo();
         processor.clearPitchEverywhere (pitch);
-    else
-        processor.toggleNoteAt (stepIndex, pitch);
+        strokeActive = false;
+        return;
+    }
+
+    if (! e.mods.isLeftButtonDown())
+        return;
+
+    // A stroke adds or removes, decided by the first cell it touches.
+    strokeEraseMode = cachedPattern.hasNoteAt (stepIndex, pitch);
+    strokeActive = true;
+    lastStrokeStep = stepIndex;
+    lastStrokePitch = pitch;
+
+    processor.pushUndo();
+    applyStrokeCell (stepIndex, pitch);
+    updateHover (e.getPosition());
+}
+
+void PatternGridComponent::mouseDrag (const juce::MouseEvent& e)
+{
+    updateHover (e.getPosition());
+
+    if (! strokeActive)
+        return;
+
+    int stepIndex = 0, pitch = 0;
+    if (! pointToCell (e.getPosition().toFloat(), stepIndex, pitch))
+        return;
+
+    if (stepIndex == lastStrokeStep && pitch == lastStrokePitch)
+        return;
+
+    lastStrokeStep = stepIndex;
+    lastStrokePitch = pitch;
+    applyStrokeCell (stepIndex, pitch);
+}
+
+void PatternGridComponent::mouseUp (const juce::MouseEvent&)
+{
+    strokeActive = false;
+}
+
+void PatternGridComponent::mouseMove (const juce::MouseEvent& e)
+{
+    updateHover (e.getPosition());
+}
+
+void PatternGridComponent::mouseExit (const juce::MouseEvent&)
+{
+    hoverStep = -1;
+    hoverPitch = -1;
+    repaint();
 }
 
 void PatternGridComponent::timerCallback()
@@ -81,16 +156,35 @@ void PatternGridComponent::paint (juce::Graphics& g)
 
     const auto& pattern = cachedPattern;
     const auto bounds = getGridBounds();
-    const int numSteps = pattern.getNumSteps();
-    const int stepWidth = getStepWidth (numSteps);
-    const int rowHeight = getRowHeight();
+    const int numSteps = juce::jmax (1, pattern.getNumSteps());
+    const int numRows = maxPitch - minPitch + 1;
+    const float cellW = bounds.getWidth() / static_cast<float> (numSteps);
+    const float cellH = bounds.getHeight() / static_cast<float> (numRows);
     const int currentStep = processor.getCurrentStep();
+
+    auto cellRect = [&bounds, cellW, cellH] (int step, int pitch)
+    {
+        return juce::Rectangle<float> (static_cast<float> (bounds.getX()) + step * cellW,
+                                       static_cast<float> (bounds.getBottom()) - (pitch - minPitch + 1) * cellH,
+                                       cellW, cellH);
+    };
+
+    auto rowRect = [&bounds, cellH] (int pitch)
+    {
+        return juce::Rectangle<float> (static_cast<float> (bounds.getX()),
+                                       static_cast<float> (bounds.getBottom()) - (pitch - minPitch + 1) * cellH,
+                                       static_cast<float> (bounds.getWidth()), cellH);
+    };
 
     // Grid background.
     g.setColour (juce::Colour (0xff232323));
     g.fillRoundedRectangle (bounds.toFloat(), 4.0f);
 
-    // Piano-style row shading (darker for black keys).
+    // Row shading: black keys darker; rows outside the selected scale get a
+    // subtle warm tint so the scale is visible at a glance.
+    const int root = processor.getSelectedRoot();
+    const int scaleIndex = processor.getSelectedScaleIndex();
+
     for (int pitch = minPitch; pitch <= maxPitch; ++pitch)
     {
         const bool isBlackKey = [] (int p)
@@ -102,28 +196,34 @@ void PatternGridComponent::paint (juce::Graphics& g)
             }
         } (pitch);
 
-        const int y = bounds.getBottom() - (pitch - minPitch + 1) * rowHeight;
-        g.setColour (isBlackKey ? juce::Colour (0xff1d1d1d) : juce::Colour (0xff2a2a2a));
-        g.fillRect (bounds.getX(), y, bounds.getWidth(), rowHeight);
+        const bool inScale = isPitchInScale (pitch, root, scaleIndex);
+
+        g.setColour (inScale ? (isBlackKey ? juce::Colour (0xff1d1d1d) : juce::Colour (0xff2a2a2a))
+                             : (isBlackKey ? juce::Colour (0xff1a1517) : juce::Colour (0xff251f21)));
+        g.fillRect (rowRect (pitch));
     }
 
-    // Step and beat grid lines.
+    // Step and beat grid lines (bar lines every 16 steps are brightest).
     for (int step = 0; step <= numSteps; ++step)
     {
-        const int x = bounds.getX() + step * stepWidth;
-        const bool isBeat = (step % ihni::Pattern::stepsPerBeat) == 0;
-        g.setColour (isBeat ? juce::Colour (0xff4a4a4a) : juce::Colour (0xff303030));
-        g.fillRect (x, bounds.getY(), 1, bounds.getHeight());
+        const bool isBar = numSteps >= 16 && (step % 16) == 0;
+        const bool isBeat = (step % Pattern::stepsPerBeat) == 0;
+
+        g.setColour (isBar ? juce::Colour (0xff5c5c5c)
+                           : isBeat ? juce::Colour (0xff4a4a4a)
+                                    : juce::Colour (0xff303030));
+        g.fillRect (bounds.getX() + step * cellW, static_cast<float> (bounds.getY()),
+                    1.0f, static_cast<float> (bounds.getHeight()));
     }
 
     // Current step highlight + playhead.
     if (currentStep >= 0 && currentStep < numSteps)
     {
-        const int x = bounds.getX() + currentStep * stepWidth;
+        const float x = bounds.getX() + currentStep * cellW;
         g.setColour (juce::Colour (0x2aff9d00));
-        g.fillRect (x, bounds.getY(), stepWidth, bounds.getHeight());
+        g.fillRect (x, static_cast<float> (bounds.getY()), cellW, static_cast<float> (bounds.getHeight()));
         g.setColour (juce::Colour (0xffff9d00));
-        g.fillRect (x, bounds.getY(), 2, bounds.getHeight());
+        g.fillRect (x, static_cast<float> (bounds.getY()), 2.0f, static_cast<float> (bounds.getHeight()));
     }
 
     // Notes.
@@ -134,9 +234,7 @@ void PatternGridComponent::paint (juce::Graphics& g)
             if (note.pitch < minPitch || note.pitch > maxPitch)
                 continue;
 
-            const int x = bounds.getX() + step * stepWidth + 1;
-            const int y = bounds.getBottom() - (note.pitch - minPitch + 1) * rowHeight + 1;
-            const int w = juce::jmax (4, static_cast<int> ((stepWidth - 2) * note.gate));
+            const auto rect = cellRect (step, note.pitch);
 
             // Velocity shifts the colour from teal (soft) to orange (accent).
             const float t = juce::jlimit (0.0f, 1.0f, note.velocity);
@@ -146,9 +244,20 @@ void PatternGridComponent::paint (juce::Graphics& g)
                 static_cast<juce::uint8> (juce::jlimit (0.0f, 1.0f, 0.62f - 0.50f * t) * 255.0f));
 
             g.setColour (colour);
-            g.fillRoundedRectangle (static_cast<float> (x), static_cast<float> (y),
-                                    static_cast<float> (w), static_cast<float> (rowHeight - 2), 2.0f);
+            g.fillRoundedRectangle (rect.getX() + 1.0f, rect.getY() + 1.0f,
+                                    juce::jmax (3.0f, (rect.getWidth() - 2.0f) * note.gate),
+                                    rect.getHeight() - 2.0f, 2.0f);
         }
+    }
+
+    // Hover highlight — shows exactly which cell the next click will hit.
+    if (hoverStep >= 0 && hoverStep < numSteps && hoverPitch >= minPitch && hoverPitch <= maxPitch)
+    {
+        const auto rect = cellRect (hoverStep, hoverPitch);
+        g.setColour (juce::Colour (0x1ffffffe));
+        g.fillRect (rect);
+        g.setColour (juce::Colour (0x77ffffff));
+        g.drawRect (rect.getX() + 0.5f, rect.getY() + 0.5f, rect.getWidth() - 1.0f, rect.getHeight() - 1.0f, 1.0f);
     }
 
     // Pitch labels (C notes).
@@ -159,64 +268,209 @@ void PatternGridComponent::paint (juce::Graphics& g)
         if (pitch % 12 != 0)
             continue;
 
-        const int y = bounds.getBottom() - (pitch - minPitch + 1) * rowHeight;
         const int octave = pitch / 12 - 1;
         g.drawText ("C" + juce::String (octave),
-                    0, y, leftGutter - 6, rowHeight, juce::Justification::centredRight, false);
+                    0, static_cast<int> (rowRect (pitch).getY()),
+                    leftGutter - 6, static_cast<int> (cellH) + 1,
+                    juce::Justification::centredRight, false);
     }
 
-    // Step numbers.
+    // Step numbers (skip odd steps when cells get narrow).
     for (int step = 0; step < numSteps; ++step)
     {
-        const int x = bounds.getX() + step * stepWidth;
-        const bool isBeat = (step % ihni::Pattern::stepsPerBeat) == 0;
+        const bool isBeat = (step % Pattern::stepsPerBeat) == 0;
+        if (cellW < 13.0f && ! isBeat)
+            continue;
+
         g.setColour (isBeat ? juce::Colour (0xffb0b0b0) : juce::Colour (0xff606060));
-        g.setFont (juce::Font (juce::FontOptions (10.0f).withStyle (isBeat ? "Bold" : "Regular")));
-        g.drawText (juce::String (step + 1), x, 4, stepWidth, topMargin - 8,
+        g.setFont (juce::Font (juce::FontOptions (9.0f).withStyle (isBeat ? "Bold" : "Regular")));
+        g.drawText (juce::String (step + 1),
+                    static_cast<int> (bounds.getX() + step * cellW), 2,
+                    static_cast<int> (cellW) + 1, topMargin - 4,
                     juce::Justification::centred, false);
     }
 }
 
+//==============================================================================
+// PluginEditor
 //==============================================================================
 PluginEditor::PluginEditor (IHaveNoIdeasProcessor& audioProcessor)
     : AudioProcessorEditor (&audioProcessor),
       ownerProcessor (audioProcessor),
       grid (audioProcessor)
 {
-    addAndMakeVisible (grid);
-    setSize (620, 420);
+    setResizable (true, true); // host may resize + bottom-right corner resizer
+    setResizeLimits (640, 380, 1920, 1200);
+    setSize (820, 480);
+
+    addAndMakeVisible (randomizeButton);
+    addAndMakeVisible (evolveButton);
+    addAndMakeVisible (undoButton);
+    addAndMakeVisible (clearButton);
+    addAndMakeVisible (previewToggle);
+    addAndMakeVisible (rootLabel);
+    addAndMakeVisible (rootCombo);
+    addAndMakeVisible (scaleLabel);
+    addAndMakeVisible (scaleCombo);
+    addAndMakeVisible (intensityLabel);
+    addAndMakeVisible (intensityCombo);
+    addAndMakeVisible (stepsLabel);
+    addAndMakeVisible (stepsCombo);
+
+    randomizeButton.onClick = [this] { ownerProcessor.randomizePattern(); };
+    evolveButton.onClick = [this] { ownerProcessor.evolvePattern(); };
+    undoButton.onClick = [this] { ownerProcessor.undoPattern(); };
+    clearButton.onClick = [this] { ownerProcessor.clearPattern(); };
+    undoButton.setEnabled (ownerProcessor.canUndo());
+
+    previewToggle.setClickingTogglesState (true);
+
+    auto styleLabel = [] (juce::Label& label, const juce::String& text)
+    {
+        label.setText (text, juce::dontSendNotification);
+        label.setColour (juce::Label::textColourId, juce::Colour (0xff9a9a9a));
+        label.setFont (juce::Font (juce::FontOptions (11.0f)));
+        label.setJustificationType (juce::Justification::centredRight);
+    };
+
+    styleLabel (rootLabel, "Root");
+    styleLabel (scaleLabel, "Scale");
+    styleLabel (intensityLabel, "Strength");
+    styleLabel (stepsLabel, "Steps");
+
+    rootCombo.addItemList (getNoteNames(), 1);
+
+    juce::StringArray scaleNames;
+    for (const auto& scale : getScaleList())
+        scaleNames.add (scale.name);
+    scaleCombo.addItemList (scaleNames, 1);
+
+    intensityCombo.addItemList (juce::StringArray { "Low", "Medium", "High" }, 1);
+    stepsCombo.addItemList (juce::StringArray { "8", "16", "32", "64" }, 1);
+
+    // Bind the dropdowns and the preview toggle to their parameters, so the
+    // plugin UI, host automation and saved state all stay in sync.
+    auto& apvts = ownerProcessor.getAPVTS();
+
+    auto attachChoice = [&apvts] (juce::ComboBox& combo, const juce::String& paramID,
+                                  std::unique_ptr<juce::ComboBoxParameterAttachment>& slot)
+    {
+        if (auto* param = dynamic_cast<juce::AudioParameterChoice*> (apvts.getParameter (paramID)))
+        {
+            slot = std::make_unique<juce::ComboBoxParameterAttachment> (*param, combo);
+            slot->sendInitialUpdate();
+        }
+    };
+
+    attachChoice (rootCombo, IHaveNoIdeasProcessor::paramGenRoot, rootAttachment);
+    attachChoice (scaleCombo, IHaveNoIdeasProcessor::paramGenScale, scaleAttachment);
+    attachChoice (intensityCombo, IHaveNoIdeasProcessor::paramGenIntensity, intensityAttachment);
+    attachChoice (stepsCombo, IHaveNoIdeasProcessor::paramPatternSteps, stepsAttachment);
+
+    if (auto* param = dynamic_cast<juce::RangedAudioParameter*> (apvts.getParameter (IHaveNoIdeasProcessor::paramPreviewEnabled)))
+    {
+        previewAttachment = std::make_unique<juce::ButtonParameterAttachment> (*param, previewToggle);
+        previewAttachment->sendInitialUpdate();
+    }
+
+    startTimerHz (10);
 }
 
 void PluginEditor::paint (juce::Graphics& g)
 {
     g.fillAll (juce::Colour (0xff191919));
 
+    // Title bar.
     g.setColour (juce::Colour (0xfff0f0f0));
-    g.setFont (juce::Font (juce::FontOptions (15.0f).withStyle ("Bold")));
-    g.drawText ("I HAVE NO IDEAS", 12, 6, getWidth() - 24, 16,
-                juce::Justification::left, false);
+    g.setFont (juce::Font (juce::FontOptions (14.0f).withStyle ("Bold")));
+    g.drawText ("I HAVE NO IDEAS", 12, 4, 200, 18, juce::Justification::left, false);
 
     g.setColour (juce::Colour (0xff777777));
     g.setFont (juce::Font (juce::FontOptions (10.0f)));
-    g.drawText ("Cannabit · generative sequencer",
-                12, 22, getWidth() - 24, 12, juce::Justification::left, false);
+    g.drawText ("Cannabit · generative sequencer", 148, 7, 240, 12,
+                juce::Justification::left, false);
 
-    // Footer: transport state + hints.
+    const int generation = ownerProcessor.getStoryGeneration();
+    if (generation > 0)
+    {
+        g.setColour (juce::Colour (0xff8a8a8a));
+        g.drawText ("evolutions: " + juce::String (generation),
+                    getWidth() - 180, 7, 168, 12, juce::Justification::right, false);
+    }
+
+    // Separator below the toolbar.
+    g.setColour (juce::Colour (0xff2e2e2e));
+    g.fillRect (8, 89, getWidth() - 16, 1);
+
+    // Status strip.
     const bool playing = ownerProcessor.getIsTransportPlaying();
+    const int step = ownerProcessor.getCurrentStep();
+
     g.setColour (playing ? juce::Colour (0xff7ad46e) : juce::Colour (0xff8a8a8a));
     g.setFont (juce::Font (juce::FontOptions (11.0f).withStyle ("Bold")));
-    g.drawText (playing ? "▶ PLAYING" : "■ STOPPED",
-                12, getHeight() - 20, 120, 14, juce::Justification::left, false);
+    g.drawText (playing ? "▶ PLAYING" : "■ STOPPED", 12, getHeight() - 18, 110, 14,
+                juce::Justification::left, false);
+
+    if (playing && step >= 0)
+    {
+        g.setColour (juce::Colour (0xff9a9a9a));
+        g.setFont (juce::Font (juce::FontOptions (11.0f)));
+        g.drawText ("step " + juce::String (step + 1) + "/"
+                        + juce::String (ownerProcessor.snapshotPattern().getNumSteps()),
+                    112, getHeight() - 18, 130, 14, juce::Justification::left, false);
+    }
 
     g.setColour (juce::Colour (0xff666666));
     g.setFont (juce::Font (juce::FontOptions (10.0f)));
-    g.drawText ("click: toggle · right-click: clear row · synth track: MIDI From → here",
-                140, getHeight() - 20, getWidth() - 152, 14,
+    g.drawText (getNoteNames()[juce::jlimit (0, 11, ownerProcessor.getSelectedRoot())]
+                    + " " + getScaleName (ownerProcessor.getSelectedScaleIndex())
+                    + "   ·   drag: paint notes   ·   right-click: clear row",
+                250, getHeight() - 18, juce::jmax (0, getWidth() - 262), 14,
                 juce::Justification::right, false);
 }
 
 void PluginEditor::resized()
 {
-    grid.setBounds (getLocalBounds());
+    auto area = getLocalBounds();
+
+    area.removeFromTop (26);                 // title bar
+    auto toolRow1 = area.removeFromTop (34); // action buttons
+    auto toolRow2 = area.removeFromTop (30); // option dropdowns
+
+    area = area.reduced (8, 0);
+    grid.setBounds (area.withTrimmedBottom (22).reduced (0, 3));
+
+    // Row 1: actions on the left, preview toggle on the right.
+    auto r = toolRow1.reduced (10, 5);
+    randomizeButton.setBounds (r.removeFromLeft (92));
+    r.removeFromLeft (6);
+    evolveButton.setBounds (r.removeFromLeft (76));
+    r.removeFromLeft (6);
+    undoButton.setBounds (r.removeFromLeft (68));
+    r.removeFromLeft (6);
+    clearButton.setBounds (r.removeFromLeft (68));
+    previewToggle.setBounds (r.removeFromRight (84));
+
+    // Row 2: label + dropdown pairs.
+    auto r2 = toolRow2.reduced (10, 4);
+    auto placeOption = [&r2] (juce::Label& label, juce::ComboBox& combo,
+                              int labelWidth, int comboWidth)
+    {
+        label.setBounds (r2.removeFromLeft (labelWidth));
+        r2.removeFromLeft (4);
+        combo.setBounds (r2.removeFromLeft (comboWidth));
+        r2.removeFromLeft (14);
+    };
+
+    placeOption (rootLabel, rootCombo, 32, 54);
+    placeOption (scaleLabel, scaleCombo, 36, 122);
+    placeOption (intensityLabel, intensityCombo, 50, 80);
+    placeOption (stepsLabel, stepsCombo, 38, 56);
+}
+
+void PluginEditor::timerCallback()
+{
+    undoButton.setEnabled (ownerProcessor.canUndo());
+    repaint();
 }
 } // namespace ihni

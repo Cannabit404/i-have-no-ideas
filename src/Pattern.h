@@ -2,6 +2,7 @@
 
 #include <juce_core/juce_core.h>
 
+#include <algorithm>
 #include <vector>
 
 namespace ihni
@@ -87,6 +88,49 @@ public:
     {
         static const std::vector<StepNote> empty;
         return isValidStep (stepIndex) ? steps[static_cast<size_t> (stepIndex)] : empty;
+    }
+
+    /** Mutable access to one step's notes — message thread only (generators). */
+    std::vector<StepNote>& getStepNotesMutable (int stepIndex) noexcept
+    {
+        static std::vector<StepNote> empty;
+        return isValidStep (stepIndex) ? steps[static_cast<size_t> (stepIndex)] : empty;
+    }
+
+    /** True if a note at this pitch exists in this step. */
+    bool hasNoteAt (int stepIndex, int pitch) const noexcept
+    {
+        if (! isValidStep (stepIndex))
+            return false;
+
+        const auto& notes = steps[static_cast<size_t> (stepIndex)];
+        return std::any_of (notes.begin(), notes.end(),
+                            [pitch] (const StepNote& n) { return n.pitch == pitch; });
+    }
+
+    /** Remove the first note at this pitch in this step. True if one was removed. */
+    bool removeNote (int stepIndex, int pitch)
+    {
+        if (! isValidStep (stepIndex))
+            return false;
+
+        auto& notes = steps[static_cast<size_t> (stepIndex)];
+        for (auto it = notes.begin(); it != notes.end(); ++it)
+            if (it->pitch == pitch)
+            {
+                notes.erase (it);
+                return true;
+            }
+
+        return false;
+    }
+
+    size_t countNotes() const noexcept
+    {
+        size_t total = 0;
+        for (const auto& stepNotes : steps)
+            total += stepNotes.size();
+        return total;
     }
 
     int getNumSteps() const noexcept { return numSteps; }

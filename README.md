@@ -49,21 +49,40 @@ A Standalone executable is built alongside for quick UI/logic testing.
 
 - [x] **M0** — Scaffold: JUCE project, VST3 build, transport-synced pattern engine,
       step-grid editor, JSON state save/load
-- [ ] **M1** — Pattern engine polish: step count control, per-note velocity/gate editing
-- [ ] **M2** — Full piano-roll editor (drag painting, accent/gate lanes, undo)
-- [ ] **M3** — 🎲 Randomize + 🧬 Evolve buttons, mutation intensity, story arc
+- [x] **M1 (partial)** — Step-count control (8/16/32/64 dropdown); per-note
+      velocity/gate editing still open
+- [x] **M2 (partial)** — Drag painting (stroke adds/removes), hover highlight,
+      undo (48 steps); velocity/gate lanes still open
+- [x] **M3** — 🎲 Randomize + 🧬 Evolve buttons, Root/Scale/Strength dropdowns,
+      story arc (bar callbacks every third evolution), undo for everything
 - [ ] **M4** — Style presets: Acid, Bounce Techno, Techno, Forest Psy, Progressive Psy,
-      Darkpsy, Psytech, Zenonesque (+ root/scale selection, tempo suggestions)
+      Darkpsy, Psytech, Zenonesque (+ tempo suggestions)
 - [ ] **M5** — Effects strip: swing, gate, velocity accents, probability, octave, range filter
 - [ ] **M6** — Preset save/load, custom presets, polish
+
+## Editor
+
+Resizable window (640×380 … 1920×1200, corner resizer or host resize):
+
+- **Toolbar row 1:** Randomize · Evolve · Undo · Clear · Preview toggle
+- **Toolbar row 2:** Root · Scale · Strength (mutation intensity) · Steps dropdowns
+- **Piano roll:** left-click/drag paints notes (a stroke adds or removes depending
+  on the first cell), right-click clears the whole pitch row, the hovered cell is
+  highlighted, rows outside the selected scale are tinted
+- **Status strip:** transport state, current step, selected scale, hints
 
 ## Layout
 
 ```
 CMakeLists.txt        build config (juce_add_plugin)
 src/Pattern.h         pattern model + JSON serialization
-src/PluginProcessor.h/.cpp   sequencer engine (transport sync, note scheduling)
-src/PluginEditor.h/.cpp      piano-roll grid UI
+src/Scale.h           scale definitions (root/scale model for generation)
+src/Generator.h       randomize + evolve algorithms (header-only)
+src/PluginProcessor.h/.cpp   sequencer engine (transport sync, note scheduling,
+                             generation, undo history)
+src/PluginEditor.h/.cpp      piano-roll grid UI + toolbar
+tools/Vst3LoadTest/   diagnostic VST3 host (load test)
+tools/GenTest/        headless generator sanity test
 third_party/JUCE/     JUCE 9.0.7 (not committed; re-clone with the command below)
 ```
 
@@ -72,3 +91,19 @@ Re-create JUCE if missing:
 ```powershell
 git clone --depth 1 --branch 9.0.7 --single-branch https://github.com/juce-framework/JUCE.git third_party/JUCE
 ```
+
+Run the tests:
+
+```powershell
+cmake -S tools\GenTest -B build\gentest -A x64
+cmake --build build\gentest --config Release
+build\gentest\Release\GenTest.exe        # generator sanity check
+
+build\tooltest\Release\Vst3LoadTest.exe "build\IHaveNoIdeas_artefacts\Release\VST3\I Have No Ideas.vst3"
+```
+
+## License
+
+Built with JUCE, which is dual-licensed: if this plugin is distributed as
+closed-source software, a commercial JUCE licence is required; otherwise the
+source must be released under AGPLv3.
