@@ -537,8 +537,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout IHaveNoIdeasProcessor::creat
     params.push_back (std::make_unique<juce::AudioParameterChoice> (
         paramGenIntensity, "Strength", juce::StringArray { "Low", "Medium", "High" }, 1));
 
-    params.push_back (std::make_unique<juce::AudioParameterChoice> (
-        paramPatternSteps, "Pattern Length", juce::StringArray { "8", "16", "32", "64" }, 1));
+    params.push_back (std::make_unique<juce::AudioParameterInt> (
+        paramPatternSteps, "Pattern Length", 8, 64, 16));
 
     params.push_back (std::make_unique<juce::AudioParameterChoice> (
         paramGenStyle, "Style", ihni::getStyleNames(), 0));
@@ -642,6 +642,10 @@ void IHaveNoIdeasProcessor::setStateInformation (const void* data, int sizeInByt
         }
     }
 
+    // Migrate/repair: the Steps parameter must match the loaded pattern
+    // (older state versions stored a dropdown index instead of a length).
+    syncStepsParameter();
+
     isLoadingState.store (false, std::memory_order_relaxed);
 }
 
@@ -725,21 +729,19 @@ void IHaveNoIdeasProcessor::undoPattern()
     const auto json = undoStack.back();
     undoStack.pop_back();
 
+    int restoredSteps = 0;
     {
         const juce::SpinLock::ScopedLockType lock (patternLock);
 
         if (! pattern.fromJson (json))
             pattern = ihni::makeDemoPattern();
+
+        restoredSteps = pattern.getNumSteps();
     }
 
     // Keep the Steps dropdown in sync with the restored pattern length.
-    if (auto* v = dynamic_cast<juce::AudioParameterChoice*> (apvts.getParameter (paramPatternSteps)))
-    {
-        const int index = stepsToChoiceIndex (pattern.getNumSteps());
-
-        if (index >= 0 && index != v->getIndex())
-            v->setValueNotifyingHost (v->convertTo0to1 ((float) index));
-    }
+    if (auto* v = dynamic_cast<juce::RangedAudioParameter*> (apvts.getParameter (paramPatternSteps)))
+        v->setValueNotifyingHost (v->convertTo0to1 (static_cast<float> (restoredSteps)));
 
     patternVersion.fetch_add (1, std::memory_order_relaxed);
 }
@@ -770,9 +772,16 @@ const ihni::StylePreset* IHaveNoIdeasProcessor::getCurrentStylePreset() const
     return nullptr;
 }
 
-int IHaveNoIdeasProcessor::stepsToChoiceIndex (int steps)
+void IHaveNoIdeasProcessor::syncStepsParameter()
 {
-    return steps == 8 ? 0 : steps == 16 ? 1 : steps == 32 ? 2 : steps == 64 ? 3 : -1;
+    int steps = 0;
+    {
+        const juce::SpinLock::ScopedLockType lock (patternLock);
+        steps = pattern.getNumSteps();
+    }
+
+    if (auto* v = dynamic_cast<juce::RangedAudioParameter*> (apvts.getParameter (paramPatternSteps)))
+        v->setValueNotifyingHost (v->convertTo0to1 (static_cast<float> (steps)));
 }
 
 void IHaveNoIdeasProcessor::applyStylePreset (int styleIndex)
@@ -804,9 +813,10 @@ void IHaveNoIdeasProcessor::applyStylePreset (int styleIndex)
     setChoice (paramGenScale, preset.scaleIndex);
     setChoice (paramGenIntensity, preset.intensity);
 
-    const int stepsChoice = stepsToChoiceIndex (preset.steps);
-    if (stepsChoice >= 0)
-        setChoice (paramPatternSteps, stepsChoice); // no-op rebuild: pattern already prepared
+    // Length parameter: the pattern is already prepared, so the listener
+    // will see "no change" and stay quiet.
+    if (auto* v = dynamic_cast<juce::RangedAudioParameter*> (apvts.getParameter (paramPatternSteps)))
+        v->setValueNotifyingHost (v->convertTo0to1 (static_cast<float> (preset.steps)));
 
     patternVersion.fetch_add (1, std::memory_order_relaxed);
 }
@@ -849,6 +859,48 @@ void IHaveNoIdeasProcessor::clearPattern()
     patternVersion.fetch_add (1, std::memory_order_relaxed);
 }
 
+void IHaveNoIdeasProcessor::randomizePatternExtend()
+{
+    const auto opts = currentGenerateOptions();
+
+    {
+        const juce::SpinLock::ScopedLockType lock (patternLock);
+
+        if (pattern.getNumSteps() >= ihni::Pattern::maxSteps)
+            return;
+
+        pushUndoStateLocked();
+        ihni::randomizePatternExtend (pattern, rng, opts);
+    }
+
+    syncStepsParameter();
+    patternVersion.fetch_add (1, std::memory_order_relaxed);
+}
+
+void IHaveNoIdeasProcessor::progressPatternExtend()
+{
+    const auto opts = currentGenerateOptions();
+
+    {
+        const juce::SpinLock::ScopedLockType lock (patternLock);
+
+        if (pattern.getNumSteps() >= ihni::Pattern::maxSteps)
+            return;
+
+        pushUndoStateLocked();
+        ihni::progressPattern (pattern, rng, opts);
+    }
+
+    syncStepsParameter();
+    patternVersion.fetch_add (1, std::memory_order_relaxed);
+}
+
+int IHaveNoIdeasProcessor::getPatternNumSteps() const
+{
+    const juce::SpinLock::ScopedLockType lock (patternLock);
+    return pattern.getNumSteps();
+}
+
 int IHaveNoIdeasProcessor::getSelectedRoot() const
 {
     if (const auto* v = apvts.getRawParameterValue (paramGenRoot))
@@ -886,7 +938,7 @@ void IHaveNoIdeasProcessor::parameterChanged (const juce::String& parameterID, f
             return;
 
         pushUndoStateLocked();
-        pattern.prepare (steps);
+        pattern.resizeAndWrap (steps); // keep the music: tile into the new length
     }
 
     patternVersion.fetch_add (1, std::memory_order_relaxed);

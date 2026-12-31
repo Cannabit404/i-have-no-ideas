@@ -94,6 +94,9 @@ public:
     void evolvePattern();
     void clearPattern();
     void applyStylePreset (int styleIndex);
+    void randomizePatternExtend(); // Random+: one more bar, freshly randomized
+    void progressPatternExtend();  // Progress: one more bar, developed further
+    int getPatternNumSteps() const;
 
     int getStoryGeneration() const noexcept { return storyGeneration.load (std::memory_order_relaxed); }
     int getSelectedRoot() const;
@@ -127,7 +130,7 @@ private:
 
     void pushUndoStateLocked(); // patternLock must be held
     ihni::GenerateOptions currentGenerateOptions() const;
-    static int stepsToChoiceIndex (int steps);
+    void syncStepsParameter(); // pushes the pattern length into the Steps parameter
     void writeStateTo (juce::MemoryBlock& destData);
     static juce::String sanitizePresetName (const juce::String& name);
 

@@ -37,22 +37,59 @@ bool PatternGridComponent::pointToCell (juce::Point<float> p, int& stepIndex, in
 {
     const auto bounds = getGridBounds();
     const int numSteps = juce::jmax (1, cachedPattern.getNumSteps());
-    const int numRows = maxPitch - minPitch + 1;
 
     // Float cell mapping — painting uses the exact same mapping, so the cell
     // under the cursor is always the cell that gets edited, edge pixels included.
-    const float cellW = bounds.getWidth() / static_cast<float> (numSteps);
-    const float cellH = bounds.getHeight() / static_cast<float> (numRows);
+    const float cellW = getCellWidth();
+    const float cellH = bounds.getHeight() / static_cast<float> (windowRows());
 
-    const int col = static_cast<int> (std::floor ((p.getX() - static_cast<float> (bounds.getX())) / cellW));
+    const int col = static_cast<int> (std::floor ((p.getX() - static_cast<float> (bounds.getX())) / cellW)) + hScrollStep;
     const int rowFromTop = static_cast<int> (std::floor ((p.getY() - static_cast<float> (bounds.getY())) / cellH));
 
-    if (col < 0 || col >= numSteps || rowFromTop < 0 || rowFromTop >= numRows)
+    if (col < 0 || col >= numSteps || rowFromTop < 0 || rowFromTop >= windowRows())
         return false;
 
     stepIndex = col;
-    pitch = maxPitch - rowFromTop;
+    pitch = windowTopPitch() - rowFromTop;
     return true;
+}
+
+float PatternGridComponent::getCellWidth() const
+{
+    const auto bounds = getGridBounds();
+    const int numSteps = juce::jmax (1, cachedPattern.getNumSteps());
+
+    // Steps fill the view when they fit; otherwise they keep a readable
+    // minimum width and the view scrolls horizontally.
+    return juce::jmax (static_cast<float> (minCellWidth),
+                       bounds.getWidth() / static_cast<float> (numSteps));
+}
+
+int PatternGridComponent::getVisibleStepCount() const
+{
+    const auto bounds = getGridBounds();
+    return juce::jmax (1, static_cast<int> (std::floor (bounds.getWidth() / getCellWidth() + 0.5f)));
+}
+
+void PatternGridComponent::clampScroll()
+{
+    const int numSteps = juce::jmax (1, cachedPattern.getNumSteps());
+    hScrollStep = juce::jlimit (0, juce::jmax (0, numSteps - getVisibleStepCount()), hScrollStep);
+
+    const int maxBottom = fullMaxPitch - windowRows() + 1;
+    windowBottomPitch = juce::jlimit (fullMinPitch, juce::jmax (fullMinPitch, maxBottom), windowBottomPitch);
+}
+
+void PatternGridComponent::setOctaveSpan (int octaves)
+{
+    octaveSpan = juce::jlimit (1, 4, octaves);
+    clampScroll();
+    repaint();
+}
+
+void PatternGridComponent::resized()
+{
+    clampScroll();
 }
 
 void PatternGridComponent::applyStrokeCell (int stepIndex, int pitch)
@@ -145,34 +182,76 @@ void PatternGridComponent::mouseExit (const juce::MouseEvent&)
     repaint();
 }
 
+void PatternGridComponent::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)
+{
+    // deltaY is about ±1 per notch; smooth wheels deliver fractions, which
+    // we accumulate so nothing gets lost.
+    wheelRemainder += wheel.deltaY;
+    const int notches = static_cast<int> (wheelRemainder);
+    if (notches == 0)
+        return;
+    wheelRemainder -= static_cast<float> (notches);
+
+    // Wheel away from the user (positive delta) moves the view down / right.
+    const int direction = notches > 0 ? -1 : 1;
+
+    if (e.mods.isShiftDown())
+        hScrollStep -= direction * 4;
+    else
+        windowBottomPitch += direction * 4;
+
+    clampScroll();
+    repaint();
+}
+
 void PatternGridComponent::timerCallback()
 {
+    refreshPatternCache();
+
+    // Keep the playhead in view when the pattern is wider than the view.
+    if (hScrollStep > 0)
+    {
+        const int numSteps = cachedPattern.getNumSteps();
+        const int visible = getVisibleStepCount();
+        const int currentStep = processor.getCurrentStep();
+
+        if (currentStep >= 0 && currentStep < numSteps
+            && (currentStep < hScrollStep || currentStep >= hScrollStep + visible))
+        {
+            hScrollStep = juce::jlimit (0, juce::jmax (0, numSteps - visible), currentStep - visible / 2);
+        }
+    }
+
     repaint();
 }
 
 void PatternGridComponent::paint (juce::Graphics& g)
 {
     refreshPatternCache();
+    clampScroll();
 
     const auto& pattern = cachedPattern;
     const auto bounds = getGridBounds();
     const int numSteps = juce::jmax (1, pattern.getNumSteps());
-    const int numRows = maxPitch - minPitch + 1;
-    const float cellW = bounds.getWidth() / static_cast<float> (numSteps);
-    const float cellH = bounds.getHeight() / static_cast<float> (numRows);
+    const int rows = windowRows();
+    const int bottomPitch = windowBottomPitch;
+    const int topPitch = windowTopPitch();
+    const float cellW = getCellWidth();
+    const float cellH = bounds.getHeight() / static_cast<float> (rows);
+    const int visibleSteps = juce::jmin (numSteps - hScrollStep, getVisibleStepCount());
     const int currentStep = processor.getCurrentStep();
 
-    auto cellRect = [&bounds, cellW, cellH] (int step, int pitch)
+    auto cellRect = [&bounds, this, cellW, cellH, topPitch] (int step, int pitch)
     {
-        return juce::Rectangle<float> (static_cast<float> (bounds.getX()) + step * cellW,
-                                       static_cast<float> (bounds.getBottom()) - (pitch - minPitch + 1) * cellH,
+        return juce::Rectangle<float> (static_cast<float> (bounds.getX()) + (step - hScrollStep) * cellW,
+                                       static_cast<float> (bounds.getBottom()) - (topPitch - pitch + 1) * cellH,
                                        cellW, cellH);
     };
 
-    auto rowRect = [&bounds, cellH] (int pitch)
+    auto rowRect = [&bounds, this, cellH, topPitch] (int pitch)
     {
         return juce::Rectangle<float> (static_cast<float> (bounds.getX()),
-                                       static_cast<float> (bounds.getBottom()) - (pitch - minPitch + 1) * cellH,
+                                       static_cast<float> (bounds.getBottom()) - (topPitch - pitch + 1) * cellH,
                                        static_cast<float> (bounds.getWidth()), cellH);
     };
 
@@ -185,7 +264,7 @@ void PatternGridComponent::paint (juce::Graphics& g)
     const int root = processor.getSelectedRoot();
     const int scaleIndex = processor.getSelectedScaleIndex();
 
-    for (int pitch = minPitch; pitch <= maxPitch; ++pitch)
+    for (int pitch = bottomPitch; pitch <= topPitch; ++pitch)
     {
         const bool isBlackKey = [] (int p)
         {
@@ -203,35 +282,36 @@ void PatternGridComponent::paint (juce::Graphics& g)
         g.fillRect (rowRect (pitch));
     }
 
-    // Step and beat grid lines (bar lines every 16 steps are brightest).
-    for (int step = 0; step <= numSteps; ++step)
+    // Step and beat grid lines for the visible range (bars brightest).
+    for (int i = 0; i <= visibleSteps; ++i)
     {
+        const int step = hScrollStep + i;
         const bool isBar = numSteps >= 16 && (step % 16) == 0;
         const bool isBeat = (step % Pattern::stepsPerBeat) == 0;
 
         g.setColour (isBar ? juce::Colour (0xff5c5c5c)
                            : isBeat ? juce::Colour (0xff4a4a4a)
                                     : juce::Colour (0xff303030));
-        g.fillRect (bounds.getX() + step * cellW, static_cast<float> (bounds.getY()),
+        g.fillRect (bounds.getX() + i * cellW, static_cast<float> (bounds.getY()),
                     1.0f, static_cast<float> (bounds.getHeight()));
     }
 
-    // Current step highlight + playhead.
-    if (currentStep >= 0 && currentStep < numSteps)
+    // Current step highlight + playhead (only when visible).
+    if (currentStep >= hScrollStep && currentStep < hScrollStep + visibleSteps)
     {
-        const float x = bounds.getX() + currentStep * cellW;
+        const float x = bounds.getX() + (currentStep - hScrollStep) * cellW;
         g.setColour (juce::Colour (0x2aff9d00));
         g.fillRect (x, static_cast<float> (bounds.getY()), cellW, static_cast<float> (bounds.getHeight()));
         g.setColour (juce::Colour (0xffff9d00));
         g.fillRect (x, static_cast<float> (bounds.getY()), 2.0f, static_cast<float> (bounds.getHeight()));
     }
 
-    // Notes.
-    for (int step = 0; step < numSteps; ++step)
+    // Notes (visible steps and pitches only).
+    for (int step = hScrollStep; step < hScrollStep + visibleSteps; ++step)
     {
         for (const auto& note : pattern.getNotesForStep (step))
         {
-            if (note.pitch < minPitch || note.pitch > maxPitch)
+            if (note.pitch < bottomPitch || note.pitch > topPitch)
                 continue;
 
             const auto rect = cellRect (step, note.pitch);
@@ -251,7 +331,8 @@ void PatternGridComponent::paint (juce::Graphics& g)
     }
 
     // Hover highlight — shows exactly which cell the next click will hit.
-    if (hoverStep >= 0 && hoverStep < numSteps && hoverPitch >= minPitch && hoverPitch <= maxPitch)
+    if (hoverStep >= hScrollStep && hoverStep < hScrollStep + visibleSteps
+        && hoverPitch >= bottomPitch && hoverPitch <= topPitch)
     {
         const auto rect = cellRect (hoverStep, hoverPitch);
         g.setColour (juce::Colour (0x1ffffffe));
@@ -260,10 +341,10 @@ void PatternGridComponent::paint (juce::Graphics& g)
         g.drawRect (rect.getX() + 0.5f, rect.getY() + 0.5f, rect.getWidth() - 1.0f, rect.getHeight() - 1.0f, 1.0f);
     }
 
-    // Pitch labels (C notes).
+    // Pitch labels (C notes) inside the visible window.
     g.setColour (juce::Colour (0xff8a8a8a));
     g.setFont (juce::Font (juce::FontOptions (10.0f)));
-    for (int pitch = minPitch; pitch <= maxPitch; ++pitch)
+    for (int pitch = bottomPitch; pitch <= topPitch; ++pitch)
     {
         if (pitch % 12 != 0)
             continue;
@@ -275,9 +356,10 @@ void PatternGridComponent::paint (juce::Graphics& g)
                     juce::Justification::centredRight, false);
     }
 
-    // Step numbers (skip odd steps when cells get narrow).
-    for (int step = 0; step < numSteps; ++step)
+    // Step numbers for the visible range (skip off-beats when cells get narrow).
+    for (int i = 0; i < visibleSteps; ++i)
     {
+        const int step = hScrollStep + i;
         const bool isBeat = (step % Pattern::stepsPerBeat) == 0;
         if (cellW < 13.0f && ! isBeat)
             continue;
@@ -285,7 +367,7 @@ void PatternGridComponent::paint (juce::Graphics& g)
         g.setColour (isBeat ? juce::Colour (0xffb0b0b0) : juce::Colour (0xff606060));
         g.setFont (juce::Font (juce::FontOptions (9.0f).withStyle (isBeat ? "Bold" : "Regular")));
         g.drawText (juce::String (step + 1),
-                    static_cast<int> (bounds.getX() + step * cellW), 2,
+                    static_cast<int> (bounds.getX() + i * cellW), 2,
                     static_cast<int> (cellW) + 1, topMargin - 4,
                     juce::Justification::centred, false);
     }
@@ -300,13 +382,15 @@ PluginEditor::PluginEditor (IHaveNoIdeasProcessor& audioProcessor)
       grid (audioProcessor)
 {
     setResizable (true, true); // host may resize + bottom-right corner resizer
-    setResizeLimits (760, 420, 1920, 1200);
-    setSize (900, 540);
+    setResizeLimits (880, 440, 1920, 1200);
+    setSize (1000, 560);
     setWantsKeyboardFocus (true); // for Ctrl+Z / Escape handling
 
     addAndMakeVisible (grid);
     addAndMakeVisible (randomizeButton);
+    addAndMakeVisible (randomPlusButton);
     addAndMakeVisible (evolveButton);
+    addAndMakeVisible (progressButton);
     addAndMakeVisible (undoButton);
     addAndMakeVisible (clearButton);
     addAndMakeVisible (previewToggle);
@@ -318,6 +402,8 @@ PluginEditor::PluginEditor (IHaveNoIdeasProcessor& audioProcessor)
     addAndMakeVisible (intensityCombo);
     addAndMakeVisible (stepsLabel);
     addAndMakeVisible (stepsCombo);
+    addAndMakeVisible (octavesLabel);
+    addAndMakeVisible (octavesCombo);
     addAndMakeVisible (styleLabel);
     addAndMakeVisible (styleCombo);
     addAndMakeVisible (swingLabel);
@@ -359,7 +445,9 @@ PluginEditor::PluginEditor (IHaveNoIdeasProcessor& audioProcessor)
     presetNameEditor.onReturnKey = [this] { savePresetFromPanel(); };
 
     randomizeButton.setTooltip ("Generate a new random sequence from Root/Scale/Strength");
+    randomPlusButton.setTooltip ("Grow the pattern by one bar and randomize the NEW bar — the drawn part stays");
     evolveButton.setTooltip ("Mutate the pattern a little — every third evolution replays the first bar");
+    progressButton.setTooltip ("Grow the pattern by one bar and develop the music further");
     undoButton.setTooltip ("Undo the last change (Ctrl+Z)");
     clearButton.setTooltip ("Remove all notes");
     previewToggle.setTooltip ("Built-in preview synth");
@@ -376,7 +464,9 @@ PluginEditor::PluginEditor (IHaveNoIdeasProcessor& audioProcessor)
     rangeHighCombo.setTooltip ("Highest pitch that plays");
 
     randomizeButton.onClick = [this] { ownerProcessor.randomizePattern(); };
+    randomPlusButton.onClick = [this] { ownerProcessor.randomizePatternExtend(); };
     evolveButton.onClick = [this] { ownerProcessor.evolvePattern(); };
+    progressButton.onClick = [this] { ownerProcessor.progressPatternExtend(); };
     undoButton.onClick = [this] { ownerProcessor.undoPattern(); };
     clearButton.onClick = [this] { ownerProcessor.clearPattern(); };
     undoButton.setEnabled (ownerProcessor.canUndo());
@@ -411,6 +501,7 @@ PluginEditor::PluginEditor (IHaveNoIdeasProcessor& audioProcessor)
     setupLabel (scaleLabel, "Scale");
     setupLabel (intensityLabel, "Strength");
     setupLabel (stepsLabel, "Steps");
+    setupLabel (octavesLabel, "Oct");
 
     styleCombo.addItemList (getStyleNames(), 1);
     rootCombo.addItemList (getNoteNames(), 1);
@@ -421,7 +512,19 @@ PluginEditor::PluginEditor (IHaveNoIdeasProcessor& audioProcessor)
     scaleCombo.addItemList (scaleNames, 1);
 
     intensityCombo.addItemList (juce::StringArray { "Low", "Medium", "High" }, 1);
-    stepsCombo.addItemList (juce::StringArray { "8", "16", "32", "64" }, 1);
+
+    // Pattern length: every bar count from 8 to 64 steps. The attachment maps
+    // items linearly onto the parameter range (8..64), so evenly spaced items
+    // in steps of 4 line up exactly.
+    for (int n = 8; n <= 64; n += 4)
+        stepsCombo.addItem (juce::String (n), n);
+
+    // Visible piano-roll range (view setting, not a plugin parameter).
+    for (int n = 1; n <= 4; ++n)
+        octavesCombo.addItem (juce::String (n), n);
+    octavesCombo.setSelectedId (3);
+    octavesCombo.onChange = [this] { grid.setOctaveSpan (octavesCombo.getSelectedId()); };
+    octavesCombo.setTooltip ("Visible piano-roll range in octaves — the mouse wheel scrolls it");
 
     // Bind the dropdowns and the preview toggle to their parameters, so the
     // plugin UI, host automation and saved state all stay in sync.
@@ -579,7 +682,11 @@ void PluginEditor::resized()
     auto r = toolRow1.reduced (10, 5);
     randomizeButton.setBounds (r.removeFromLeft (92));
     r.removeFromLeft (6);
+    randomPlusButton.setBounds (r.removeFromLeft (72));
+    r.removeFromLeft (6);
     evolveButton.setBounds (r.removeFromLeft (76));
+    r.removeFromLeft (6);
+    progressButton.setBounds (r.removeFromLeft (82));
     r.removeFromLeft (6);
     undoButton.setBounds (r.removeFromLeft (68));
     r.removeFromLeft (6);
@@ -609,6 +716,7 @@ void PluginEditor::resized()
     placeOption (scaleLabel, scaleCombo, 36, 110);
     placeOption (intensityLabel, intensityCombo, 50, 74);
     placeOption (stepsLabel, stepsCombo, 38, 56);
+    placeOption (octavesLabel, octavesCombo, 26, 42);
 
     // FX row: label above, knob below.
     auto r3 = fxRow.reduced (10, 4);
@@ -650,6 +758,11 @@ void PluginEditor::resized()
 void PluginEditor::timerCallback()
 {
     undoButton.setEnabled (ownerProcessor.canUndo());
+
+    const bool canGrow = ownerProcessor.getPatternNumSteps() < ihni::Pattern::maxSteps;
+    randomPlusButton.setEnabled (canGrow);
+    progressButton.setEnabled (canGrow);
+
     repaint();
 }
 

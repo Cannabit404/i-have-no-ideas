@@ -105,6 +105,38 @@ int main ()
             fail ("styled json round trip", opts, preset.steps);
     }
 
+    // 3) Pattern resize with wrapping + extend.
+    {
+        ihni::Pattern t;
+        t.prepare (8);
+        t.addNote (0, 36);
+        t.addNote (7, 43);
+
+        t.resizeAndWrap (16);
+        if (t.getNumSteps() != 16 || t.countNotes() != 4
+            || t.getNotesForStep (0).empty() || t.getNotesForStep (8).empty()
+            || t.getNotesForStep (7).empty() || t.getNotesForStep (15).empty())
+        {
+            std::printf ("FAIL: resizeAndWrap 8->16 tiling\n");
+            ++failures;
+        }
+
+        t.resizeAndWrap (8);
+        if (t.getNumSteps() != 8 || t.countNotes() != 2)
+        {
+            std::printf ("FAIL: resizeAndWrap 16->8 truncation\n");
+            ++failures;
+        }
+
+        t.extend (12);
+        if (t.getNumSteps() != 12 || t.countNotes() != 2
+            || ! t.getNotesForStep (11).empty())
+        {
+            std::printf ("FAIL: extend leaves new steps empty\n");
+            ++failures;
+        }
+    }
+
     if (failures == 0)
         std::printf ("GEN TEST OK\n");
     else

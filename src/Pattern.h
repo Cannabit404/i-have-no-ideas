@@ -35,6 +35,30 @@ public:
         steps.assign (static_cast<size_t> (numSteps), {});
     }
 
+    /** Grow the pattern, leaving the new steps empty. */
+    void extend (int newNumSteps)
+    {
+        newNumSteps = juce::jlimit (1, maxSteps, newNumSteps);
+        if (newNumSteps <= numSteps)
+            return;
+
+        steps.resize (static_cast<size_t> (newNumSteps));
+        numSteps = newNumSteps;
+    }
+
+    /** Resize while preserving the music: the old pattern is tiled into the
+     *  new length (growing repeats it, shrinking keeps the first part). */
+    void resizeAndWrap (int newNumSteps)
+    {
+        const int oldNumSteps = numSteps;
+        std::vector<std::vector<StepNote>> oldSteps = steps;
+
+        prepare (newNumSteps);
+
+        for (int i = 0; i < numSteps; ++i)
+            steps[static_cast<size_t> (i)] = oldSteps[static_cast<size_t> (i % oldNumSteps)];
+    }
+
     void clear()
     {
         for (auto& stepNotes : steps)

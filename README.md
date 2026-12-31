@@ -23,12 +23,15 @@ preview synth. Use the `Preview Synth`, `Preview Level` and `Preview Cutoff`
 parameters in the device panel.
 
 **Option B — drive your own synths (two-track routing, the Live way):**
-1. Track 1 (MIDI): load "I Have No Ideas". Set **Monitor: In**.
-2. Track 2 (MIDI): load your synth (Operator, Wavetable, a 303 VST…).
+1. Track 1 (MIDI): load "I Have No Ideas". Set **Monitor: In** and turn the
+   plugin's **Preview toggle OFF** (so only your synth is heard).
+2. Track 2 (MIDI): load your synth (Serum, Operator, Wavetable, a 303 VST…).
 3. On Track 2, expand the I/O section and set **MIDI From → "I Have No Ideas"**
    (the plugin's MIDI output, not the track itself).
 4. Press play — Track 2's synth now plays the plugin's pattern.
-   Live merges all channels to channel 1 when routing internally.
+   Live merges all channels to channel 1 when routing internally, so Serum's
+   default MIDI setting just works. Keyboard notes played on Track 1 pass
+   through to your synth as well.
 
 ## Build
 
@@ -67,17 +70,33 @@ A Standalone executable is built alongside for quick UI/logic testing.
 
 ## Editor
 
-Resizable window (760×420 … 1920×1200, corner resizer or host resize):
+Resizable window (880×440 … 1920×1200, corner resizer or host resize):
 
-- **Toolbar row 1:** Randomize · Evolve · Undo · Clear · preset combo + Save/Del · Preview toggle
-- **Toolbar row 2:** Style · Root · Scale · Strength (mutation intensity) · Steps dropdowns
+- **Toolbar row 1:** Randomize · Random+ · Evolve · Progress · Undo · Clear ·
+  preset combo + Save/Del · Preview toggle
+- **Toolbar row 2:** Style · Root · Scale · Strength (mutation intensity) ·
+  Steps (8–64, every bar) · Oct (visible piano-roll octaves)
 - **FX row:** Swing · Gate · Vel · Rndm (humanize) · Prob · Oct knobs + Lo/Hi
   pitch-range dropdowns — all applied at trigger time, none destructive,
   all visible as parameters in Live (automatable)
 - **Piano roll:** left-click/drag paints notes (a stroke adds or removes depending
   on the first cell), right-click clears the whole pitch row, the hovered cell is
-  highlighted, rows outside the selected scale are tinted
+  highlighted, rows outside the selected scale are tinted.
+  **Mouse wheel** scrolls the pitch window through the full range (C-1…G9),
+  **Shift+wheel** scrolls horizontally when the pattern is wider than the view
+  (steps keep a minimum width; the view follows the playhead)
 - **Status strip:** transport state, current step, active style + suggested tempo, hints
+
+### Growing the pattern
+
+- **Randomize / Evolve** change the current pattern in place.
+- **Random+** grows the pattern by one bar (4 steps) and fills the *new* bar
+  with fresh random material — what you drew stays untouched.
+- **Progress** grows the pattern by one bar and *develops* the music: the last
+  bar continues into the new one with mutations, so pressing it repeatedly grows
+  an evolving, longer sequence (up to 64 steps).
+- Changing **Steps** keeps the music: the old pattern is tiled into the new
+  length (16→32 repeats it, 32→16 keeps the first half). Everything is undoable.
 
 ### Effects in detail
 
@@ -94,18 +113,18 @@ Resizable window (760×420 … 1920×1200, corner resizer or host resize):
 ## Style presets
 
 Selecting a style applies its root/scale/length/strength (undoable) and gives
-Randomize/Evolve its musical character:
+Randomize/Evolve/Random+/Progress their genre character:
 
 | Style | Character |
 |---|---|
-| Acid | staccato 303-ish lines, tight low range, strong accents (suggest 132 BPM) |
-| Bounce Techno | busy, driving, medium gates (140) |
-| Techno | Phrygian colour, medium density (135) |
-| Forest Psy | rolling 16ths, harmonic minor, dense (145) |
-| Progressive Psy | 32-step journey, melodic, airy (142) |
-| Darkpsy | dark low range, Phrygian, relentless (150) |
-| Psytech | techy off-beats, medium drive (138) |
-| Zenonesque | downtempo, sparse, long breathing gates (85) |
+| Acid | continuous 16th runs, staccato, hard accents, **chromatic approach notes** (303 slide feel), octave jumps (suggest 132 BPM) |
+| Bounce Techno | **octave bounce on the off-beat**, syncopated stabs (140) |
+| Techno | hypnotic minimal motif, Phrygian colour, straight drive with gaps (135) |
+| Forest Psy | **rolling continuous 16ths**, harmonic minor, galloping accents (145) |
+| Progressive Psy | 32-step **density build** across the pattern, melodic, airy (142) |
+| Darkpsy | relentless dense 16ths, very low & dark, root/fifth/octave only (150) |
+| Psytech | techy off-beat stabs mixed with rolling passages (138) |
+| Zenonesque | sparse downtempo, long breathing gates, dub-style ghost notes, chord-like fifths (85) |
 
 ## Layout
 

@@ -18,6 +18,8 @@ namespace ihni
  *  - left click / drag: paint notes (a stroke adds or removes based on the
  *    first cell it touches)
  *  - right click: clear the whole pitch row
+ *  - mouse wheel: scroll the visible pitch window through the full range
+ *  - Shift + wheel: scroll horizontally when the pattern is wider than the view
  *  - hover: the cell under the mouse is highlighted, so you always see
  *    exactly where a click lands
  *
@@ -35,11 +37,17 @@ public:
     void mouseUp (const juce::MouseEvent&) override;
     void mouseMove (const juce::MouseEvent&) override;
     void mouseExit (const juce::MouseEvent&) override;
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+    void resized() override;
     void timerCallback() override;
 
+    void setOctaveSpan (int octaves); // visible rows = octaves * 12
+
 private:
-    static constexpr int minPitch = 24; // C1
-    static constexpr int maxPitch = 60; // C4
+    static constexpr int fullMinPitch = 0;          // scrollable range: C-1 .. G9
+    static constexpr int fullMaxPitch = 127;
+    static constexpr int defaultBottomPitch = 24;   // C1
+    static constexpr int minCellWidth = 24;         // px per step before horizontal scrolling
 
     static constexpr int leftGutter = 34;
     static constexpr int topMargin = 18;
@@ -51,12 +59,24 @@ private:
     bool pointToCell (juce::Point<float> p, int& stepIndex, int& pitch) const;
     void applyStrokeCell (int stepIndex, int pitch);
     void updateHover (juce::Point<int> p);
+    void clampScroll();
+
+    int windowRows() const { return octaveSpan * 12; }
+    int windowTopPitch() const { return windowBottomPitch + windowRows() - 1; }
+    float getCellWidth() const;
+    int getVisibleStepCount() const;
 
     IHaveNoIdeasProcessor& processor;
 
     // The pattern is only re-copied from the processor when it changes.
     ihni::Pattern cachedPattern;
     int cachedVersion = -1;
+
+    // View scroll state.
+    int windowBottomPitch = defaultBottomPitch; // lowest visible pitch
+    int octaveSpan = 3;                         // visible octaves (1..4)
+    int hScrollStep = 0;                        // first visible step
+    float wheelRemainder = 0.0f;                // smooth-wheel accumulation
 
     // Paint stroke state.
     bool strokeActive = false;
@@ -99,7 +119,9 @@ private:
 
     // Toolbar row 1: actions.
     juce::TextButton randomizeButton { "Randomize" };
+    juce::TextButton randomPlusButton { "Random+" };
     juce::TextButton evolveButton { "Evolve" };
+    juce::TextButton progressButton { "Progress" };
     juce::TextButton undoButton { "Undo" };
     juce::TextButton clearButton { "Clear" };
     juce::ToggleButton previewToggle { "Preview" };
@@ -136,6 +158,8 @@ private:
     juce::ComboBox intensityCombo;
     juce::Label stepsLabel;
     juce::ComboBox stepsCombo;
+    juce::Label octavesLabel;
+    juce::ComboBox octavesCombo;
 
     // FX row: musical effects applied at trigger time.
     juce::Label swingLabel, gateLabel, velLabel, humanLabel, probLabel, octaveLabel;

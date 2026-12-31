@@ -319,6 +319,50 @@ int main ()
         check (! found, "preset: deleted");
     }
 
+    // 9) Steps resize: the music is tiled into the new length, not wiped.
+    resetFx (proc);
+    stopAndReset (proc, ph);
+    setParam (proc, IHaveNoIdeasProcessor::paramPatternSteps, 16.0f);
+    check (proc.getPatternNumSteps() == 16, "steps: set to 16");
+    check (proc.snapshotPattern().countNotes() == 10, "steps: demo pattern intact at 16");
+
+    setParam (proc, IHaveNoIdeasProcessor::paramPatternSteps, 32.0f);
+    check (proc.getPatternNumSteps() == 32, "steps: resized to 32");
+    check (proc.snapshotPattern().countNotes() == 20, "steps: 16->32 tiles the pattern");
+
+    setParam (proc, IHaveNoIdeasProcessor::paramPatternSteps, 8.0f);
+    check (proc.getPatternNumSteps() == 8, "steps: resized to 8");
+    check (proc.snapshotPattern().countNotes() == 5, "steps: 32->8 keeps the first part");
+
+    // 10) Random+ / Progress grow the pattern by one bar, undoable.
+    setParam (proc, IHaveNoIdeasProcessor::paramPatternSteps, 16.0f);
+    const size_t notesBefore = proc.snapshotPattern().countNotes();
+
+    proc.randomizePatternExtend();
+    check (proc.getPatternNumSteps() == 20, "Random+: grew to 20 steps");
+    check (proc.snapshotPattern().countNotes() >= notesBefore, "Random+: drawn notes kept");
+    proc.undoPattern();
+    check (proc.getPatternNumSteps() == 16, "Random+: undo restores the length");
+
+    proc.progressPatternExtend();
+    check (proc.getPatternNumSteps() == 20, "Progress: grew to 20 steps");
+    {
+        bool newBarHasNotes = false;
+        for (int s = 16; s < 20; ++s)
+            if (! proc.snapshotPattern().getNotesForStep (s).empty())
+                newBarHasNotes = true;
+        check (newBarHasNotes, "Progress: new bar developed from the last bar");
+    }
+    proc.undoPattern();
+    check (proc.getPatternNumSteps() == 16, "Progress: undo restores the length");
+
+    // 11) Applying a style keeps a consistent length and syncs the parameter.
+    proc.applyStylePreset (1); // Acid: 16 steps
+    check (proc.getPatternNumSteps() == 16, "style: length applied");
+    if (const auto* v = proc.getAPVTS().getRawParameterValue (IHaveNoIdeasProcessor::paramPatternSteps))
+        check (std::abs (v->load (std::memory_order_relaxed) - 16.0f) < 0.001f,
+               "style: steps parameter synced");
+
     if (failures == 0)
         std::printf ("FX TEST OK\n");
     else
