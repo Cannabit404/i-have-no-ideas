@@ -164,6 +164,6 @@ build\tooltest\Release\Vst3LoadTest.exe "build\IHaveNoIdeas_artefacts\Release\VS
 
 ## License
 
-Built with JUCE, which is dual-licensed: if this plugin is distributed as
-closed-source software, a commercial JUCE licence is required; otherwise the
-source must be released under AGPLv3.
+JUCE is dual-licensed (AGPLv3 or a commercial licence) — see
+https://juce.com/legal/juce-9-licence/. Any use of this plug-in source with
+JUCE requires complying with one of those terms.
