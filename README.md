@@ -33,9 +33,22 @@ parameters in the device panel.
    default MIDI setting just works. Keyboard notes played on Track 1 pass
    through to your synth as well.
 
+The pattern is locked to Live's song position: steps are counted from the
+start of the song, so the same step plays at the same place wherever playback
+starts, loops or jumps to.
+
 ## Build
 
 Requires: CMake ≥ 3.22, Visual Studio Build Tools 2022 (MSVC), Git.
+
+JUCE is not part of the repository — fetch it once (CMake stops with this
+command if it is missing):
+
+```powershell
+git clone --depth 1 --branch 9.0.7 --single-branch https://github.com/juce-framework/JUCE.git third_party/JUCE
+```
+
+Then build:
 
 ```powershell
 cmake -S . -B build -A x64
@@ -44,20 +57,23 @@ cmake --build build --config Release
 
 The VST3 lands in `build/IHaveNoIdeas_artefacts/Release/VST3/I Have No Ideas.vst3`.
 Copy it to `C:\Program Files\Common Files\VST3` (needs admin) and rescan plugins in
-Live: *Preferences → Plug-ins → Rescan*.
+Live: *Preferences → Plug-ins → Rescan*. The MSVC runtime is linked statically,
+so the target machine needs no Visual C++ redistributable.
 
-A Standalone executable is built alongside for quick UI/logic testing.
+A Standalone executable is built alongside for quick UI/logic testing. It has
+no transport of its own, so there the pattern simply loops at 120 BPM.
 
 ## Milestones
 
 - [x] **M0** — Scaffold: JUCE project, VST3 build, transport-synced pattern engine,
       step-grid editor, JSON state save/load
-- [x] **M1 (partial)** — Step-count control (8/16/32/64 dropdown); per-note
+- [x] **M1 (partial)** — Step-count control (dropdown, 8–64 in steps of 4); per-note
       velocity/gate editing still open
 - [x] **M2 (partial)** — Drag painting (stroke adds/removes), hover highlight,
       undo (48 steps); velocity/gate lanes still open
 - [x] **M3** — 🎲 Randomize + 🧬 Evolve buttons, Root/Scale/Strength dropdowns,
-      story arc (bar callbacks every third evolution), undo for everything
+      story arc (every third evolution the first beat comes back in another
+      place), undo for everything
 - [x] **M4** — Style presets: Acid, Bounce Techno, Techno, Forest Psy, Progressive Psy,
       Darkpsy, Psytech, Zenonesque (Style dropdown applies root/scale/length/strength
       + tempo suggestion; generators use per-style density, gates, accents, range)
@@ -74,8 +90,9 @@ Resizable window (880×440 … 1920×1200, corner resizer or host resize):
 
 - **Toolbar row 1:** Randomize · Random+ · Evolve · Progress · Undo · Clear ·
   preset combo + Save/Del · Preview toggle
-- **Toolbar row 2:** Style · Root · Scale · Strength (mutation intensity) ·
-  Steps (8–64, every bar) · Oct (visible piano-roll octaves)
+- **Toolbar row 2:** Style · Root · Scale · Strength (mutation intensity; with
+  Style "Off" also the note density) · Steps (8–64 in steps of 4; any other
+  length the host sets is shown as it is) · Oct (visible piano-roll octaves)
 - **FX row:** Swing · Gate · Vel · Rndm (humanize) · Prob · Oct knobs + Lo/Hi
   pitch-range dropdowns — all applied at trigger time, none destructive,
   all visible as parameters in Live (automatable)
@@ -84,82 +101,99 @@ Resizable window (880×440 … 1920×1200, corner resizer or host resize):
   highlighted, rows outside the selected scale are tinted.
   **Mouse wheel** scrolls the pitch window through the full range (C-1…G9),
   **Shift+wheel** scrolls horizontally when the pattern is wider than the view
-  (steps keep a minimum width; the view follows the playhead)
+  (steps keep a minimum width; while playing the view follows the playhead,
+  except while you paint and for about 5 s after you scroll sideways or click
+  in the grid)
 - **Status strip:** transport state, current step, active style + suggested tempo, hints
+- **Presets:** Save proposes the next free "Pattern N" and asks before it
+  replaces a preset, Del asks before it deletes the preset shown in the box.
+  Loading a preset replaces pattern + all settings and is one undo step; a
+  file that cannot be read changes nothing.
 
 ### Growing the pattern
 
-- **Randomize / Evolve** change the current pattern in place.
-- **Random+** grows the pattern by one bar (4 steps) and fills the *new* bar
+- **Randomize / Evolve** change the current pattern in place. Evolve does not
+  fill the pattern up, however often you press it: it adds notes only up to
+  about twice what Randomize would put there, and the first beat only comes
+  back while there is room for it. A pattern you drew denser than that keeps
+  its number of notes: Evolve then moves, exchanges and varies notes, but
+  neither thins the pattern out nor adds to it.
+- **Random+** grows the pattern by one beat (4 steps) and fills the *new* beat
   with fresh random material — what you drew stays untouched.
-- **Progress** grows the pattern by one bar and *develops* the music: the last
-  bar continues into the new one with mutations, so pressing it repeatedly grows
+- **Progress** grows the pattern by one beat and *develops* the music: the last
+  beat continues into the new one with mutations, so pressing it repeatedly grows
   an evolving, longer sequence (up to 64 steps).
 - Changing **Steps** keeps the music: the old pattern is tiled into the new
-  length (16→32 repeats it, 32→16 keeps the first half). Everything is undoable.
+  length (16→32 repeats it, 32→16 keeps the first half). Length changes in a
+  row count as one edit, so 16→8→16 gives the original back. Everything is
+  undoable.
 
 ### Effects in detail
 
 | Control | Range | What it does |
 |---|---|---|
-| Swing | 0–60 % | odd 16th steps fire late (shuffle feel); notes crossing a block boundary are deferred, never smeared |
-| Gate | 10–150 % | multiplies every note's gate length (clamped at full step) |
-| Vel | 0–150 % | velocity scale |
-| Rndm | 0–100 % | random velocity deviation per note (humanize) |
+| Swing | 0–60 % | odd 16th steps fire late (shuffle feel) — 60 % delays them by 0.3 of a step; sample-accurate at any buffer size |
+| Gate | 10–150 % | multiplies every note's gate length (clamped at full length); a note lasts gate × step, also across buffer boundaries, but never past the start of the next step: a full-length note ends exactly there, its note-off just before the next note-on. With swing the next step is more or less than one step away (at 60 %: 1.3 steps before a delayed 16th, 0.7 steps after it) |
+| Vel | 0–150 % | velocity scale (0 % is the softest velocity, not a mute) |
+| Rndm | 0–100 % | random velocity deviation per note (humanize), up to ±25 % of the full range |
 | Prob | 0–100 % | per-step play probability (probabilistic sequencing) |
 | Oct | -2…+2 | global octave shift |
-| Lo / Hi | Off…E2 / Off…C4 | pitch range filter — notes outside are skipped |
+| Lo / Hi | Off…E2 / Off…C4 | pitch range filter — notes outside are skipped (off while Lo is above Hi) |
 
 ## Style presets
 
-Selecting a style applies its root/scale/length/strength (undoable) and gives
-Randomize/Evolve/Random+/Progress their genre character:
+Selecting a style — in the editor or from the host — applies its
+root/scale/length/strength as one undoable edit (your notes stay, tiled into
+the style's length) and gives Randomize/Evolve/Random+/Progress their genre
+character:
 
 | Style | Character |
 |---|---|
-| Acid | continuous 16th runs, staccato, hard accents, **chromatic approach notes** (303 slide feel), octave jumps (suggest 132 BPM) |
+| Acid | busy 16th lines, staccato, hard accents, **chromatic notes next to the root** (303 slide feel), octave jumps (suggest 132 BPM) |
 | Bounce Techno | **octave bounce on the off-beat**, syncopated stabs (140) |
 | Techno | hypnotic minimal motif, Phrygian colour, straight drive with gaps (135) |
-| Forest Psy | **rolling continuous 16ths**, harmonic minor, galloping accents (145) |
+| Forest Psy | **rolling, dense 16ths**, harmonic minor, galloping accents (145) |
 | Progressive Psy | 32-step **density build** across the pattern, melodic, airy (142) |
-| Darkpsy | relentless dense 16ths, very low & dark, root/fifth/octave only (150) |
+| Darkpsy | relentless dense 16ths, very low & dark, mostly root and fifth (150) |
 | Psytech | techy off-beat stabs mixed with rolling passages (138) |
-| Zenonesque | sparse downtempo, long breathing gates, dub-style ghost notes, chord-like fifths (85) |
+| Zenonesque | sparse downtempo, long breathing gates, gentle accents, now and then a fifth on top (85) |
 
 ## Layout
 
 ```
-CMakeLists.txt        build config (juce_add_plugin)
+CMakeLists.txt        build config (juce_add_plugin) + tests (CTest)
 src/Pattern.h         pattern model + JSON serialization
 src/Scale.h           scale definitions (root/scale model for generation)
+src/StylePresets.h    style table (settings + generator character per style)
 src/Generator.h       randomize + evolve algorithms (header-only)
 src/PluginProcessor.h/.cpp   sequencer engine (transport sync, note scheduling,
-                             generation, undo history)
+                             generation, undo history, user presets)
 src/PluginEditor.h/.cpp      piano-roll grid UI + toolbar
+tools/GenTest/        headless generator test (invariants over many seeded runs)
+tools/FxTest/         headless engine + state + preset + editor test (fake
+                      playhead, asserts the MIDI output; no window is opened)
 tools/Vst3LoadTest/   diagnostic VST3 host (load test)
-tools/GenTest/        headless generator sanity test
-tools/FxTest/         headless engine test (fake playhead, asserts FX math)
-third_party/JUCE/     JUCE 9.0.7 (not committed; re-clone with the command below)
+.github/workflows/    CI: Windows build + tests
+LICENSE               GNU AGPL v3
+third_party/JUCE/     JUCE 9.0.7 (not committed; clone it with the command under Build)
 ```
 
-Re-create JUCE if missing:
+Run the tests — they are built together with the plugin (switch them off with
+`-DIHNI_BUILD_TESTS=OFF`):
 
 ```powershell
-git clone --depth 1 --branch 9.0.7 --single-branch https://github.com/juce-framework/JUCE.git third_party/JUCE
+ctest --test-dir build -C Release --output-on-failure
 ```
 
-Run the tests:
+That runs GenTest, FxTest and Vst3LoadTest (which loads the VST3 that was just
+built). FxTest keeps its presets in a temporary folder; your own presets are
+not touched. Each tool is also a project of its own, e.g. to load an installed
+plugin:
 
 ```powershell
-cmake -S tools\GenTest -B build\gentest -A x64
-cmake --build build\gentest --config Release
-build\gentest\Release\GenTest.exe        # generator sanity check
-
-cmake -S tools\FxTest -B build\fxtest -A x64
-cmake --build build\fxtest --config Release
-build\fxtest\Release\FxTest.exe          # engine + effects test
-
-build\tooltest\Release\Vst3LoadTest.exe "build\IHaveNoIdeas_artefacts\Release\VST3\I Have No Ideas.vst3"
+cmake -S tools\Vst3LoadTest -B build\tooltest -A x64
+cmake --build build\tooltest --config Release
+build\tooltest\Release\Vst3LoadTest.exe "C:\Program Files\Common Files\VST3\I Have No Ideas.vst3"
 ```
 
 ## License
