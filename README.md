@@ -164,6 +164,13 @@ build\tooltest\Release\Vst3LoadTest.exe "build\IHaveNoIdeas_artefacts\Release\VS
 
 ## License
 
-JUCE is dual-licensed (AGPLv3 or a commercial licence) — see
+"I Have No Ideas" — Copyright (c) 2026 Cannabit
+
+This plug-in is free software: you can redistribute it and/or modify it under
+the terms of the GNU Affero General Public License version 3 as published by
+the Free Software Foundation. See the LICENSE file for the full text.
+
+Built with JUCE. JUCE is dual-licensed (AGPLv3 or a commercial licence) — see
 https://juce.com/legal/juce-9-licence/. Any use of this plug-in source with
-JUCE requires complying with one of those terms.
+JUCE requires complying with one of those terms; this project uses the AGPLv3
+option.
