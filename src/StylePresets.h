@@ -63,11 +63,15 @@ struct StylePreset
 inline const std::vector<StylePreset>& getStyleList()
 {
     static const std::vector<StylePreset> styles = {
-        // Off — neutral: beat-emphasis weights, everything else flat.
+        // Off — neutral: beat-emphasis weights, everything else flat. This row
+        // only holds index 0 for the dropdown: findStyleByIndex() returns
+        // nullptr for it and the generators use their own neutral values, which
+        // the numbers here mirror (density follows Strength, 0.42 is Medium;
+        // the short gates fall on off-beats only).
         { "Off", 0, 0, 16, 1, 0,
-          0.42f, 0.25f, 0.40f, 0.65f, 0.80f, 1.00f, 0.50f, 24, 60, 0.10f, 0.15f,
-          { 1.6f, 0.8f, 0.8f, 0.8f, 1.6f, 0.8f, 0.8f, 0.8f,
-            1.6f, 0.8f, 0.8f, 0.8f, 1.6f, 0.8f, 0.8f, 0.8f },
+          0.42f, 0.35f, 0.40f, 0.65f, 0.85f, 1.00f, 0.50f, 24, 60, 0.15f, 0.15f,
+          { 1.59f, 0.8f, 0.8f, 0.8f, 1.59f, 0.8f, 0.8f, 0.8f,
+            1.59f, 0.8f, 0.8f, 0.8f, 1.59f, 0.8f, 0.8f, 0.8f },
           0.0f, 0.0f, 0.0f, 0.0f },
 
         // Acid — continuous 16th runs, staccato, hard accents, chromatic

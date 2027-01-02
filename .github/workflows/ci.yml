@@ -1,0 +1,36 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Cache JUCE
+        id: juce
+        uses: actions/cache@v6
+        with:
+          path: third_party/JUCE
+          key: juce-9.0.7
+
+      - name: Clone JUCE 9.0.7
+        if: steps.juce.outputs.cache-hit != 'true'
+        run: git clone --depth 1 --branch 9.0.7 --single-branch https://github.com/juce-framework/JUCE.git third_party/JUCE
+
+      - name: Configure
+        run: cmake -S . -B build -A x64
+
+      - name: Build
+        run: cmake --build build --config Release
+
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure --timeout 300

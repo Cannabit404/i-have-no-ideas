@@ -7,8 +7,11 @@
 #include "Scale.h"
 #include "StylePresets.h"
 
+#include <array>
 #include <atomic>
 #include <cstdint>
+#include <memory>
+#include <utility>
 #include <vector>
 
 /**
@@ -21,7 +24,8 @@
  * preview synth makes patterns audible without any routing.
  */
 class IHaveNoIdeasProcessor : public juce::AudioProcessor,
-                              public juce::AudioProcessorValueTreeState::Listener
+                              public juce::AudioProcessorValueTreeState::Listener,
+                              private juce::Timer
 {
 public:
     // Parameter IDs
@@ -54,6 +58,10 @@ public:
     void processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages) override;
     void processBlockBypassed (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages) override;
 
+    // Keep the double-precision overloads of the base class visible.
+    using juce::AudioProcessor::processBlock;
+    using juce::AudioProcessor::processBlockBypassed;
+
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override;
 
@@ -73,8 +81,24 @@ public:
     void getStateInformation (juce::MemoryBlock& destData) override;
     void setStateInformation (const void* data, int sizeInBytes) override;
 
-    /** Rebuilds the pattern when the host changes the Steps dropdown. */
+    /** Follows the Pattern Length and Style parameters. The host may call this
+     *  from the audio thread (automation while playing): the work is then
+     *  handed to the message thread. A new Style is never applied in here, on
+     *  any thread: it is noted and applied by applyPendingParameterChanges(). */
     void parameterChanged (const juce::String& parameterID, float newValue) override;
+
+    /** Message thread. Does at once what the processor's timer does a moment
+     *  later anyway: applies a Style (or Pattern Length) change that was only
+     *  noted when it arrived, and finishes a state load made by a host thread.
+     *  Every edit below calls it first, so edits and parameter changes take
+     *  effect in the order they were made. For callers that set the Style
+     *  parameter and need its settings (root, scale, strength, length) in
+     *  place before the timer has run. Until then the Style is only noted: a
+     *  root, scale, strength or length the host sets in that time is replaced
+     *  when the style is applied, and a state saved in that time holds the
+     *  new Style with the settings from before (saving does not call this,
+     *  and loading such a state does not apply the style). */
+    void applyPendingParameterChanges();
 
     // ------------------------------------------------------------------
     // Engine access for the editor (message thread)
@@ -94,9 +118,15 @@ public:
     void evolvePattern();
     void clearPattern();
     void applyStylePreset (int styleIndex);
-    void randomizePatternExtend(); // Random+: one more bar, freshly randomized
-    void progressPatternExtend();  // Progress: one more bar, developed further
+    void randomizePatternExtend(); // Random+: one more beat, freshly randomized
+    void progressPatternExtend();  // Progress: one more beat, developed further
     int getPatternNumSteps() const;
+
+    /** Tiles the music into the new length and updates the Pattern Length
+     *  parameter. Length changes that follow each other with no other edit in
+     *  between count as one undoable edit and always tile the pattern as it
+     *  was before the first of them (16 -> 8 -> 16 gives the original back). */
+    void setPatternLength (int steps);
 
     int getStoryGeneration() const noexcept { return storyGeneration.load (std::memory_order_relaxed); }
     int getSelectedRoot() const;
@@ -104,11 +134,15 @@ public:
     const ihni::StylePreset* getCurrentStylePreset() const;
 
     // User presets (message thread): full state snapshots on disk.
+    static juce::String sanitizePresetName (const juce::String& name);
+    static void setPresetsDirectoryOverride (const juce::File& dir); // tests only; a default File restores the normal location
     static juce::File getPresetsDirectory();
     juce::StringArray getUserPresetNames();
-    void saveUserPreset (const juce::String& name);
+    bool userPresetExists (const juce::String& name) const; // saving under this name would overwrite a file
+    juce::String suggestUserPresetName() const;             // first unused "Pattern N"
+    bool saveUserPreset (const juce::String& name);
     bool loadUserPreset (const juce::String& name);
-    void deleteUserPreset (const juce::String& name);
+    bool deleteUserPreset (const juce::String& name);
 
     juce::AudioProcessorValueTreeState& getAPVTS() noexcept { return apvts; }
 
@@ -117,39 +151,112 @@ public:
     int getPatternVersion() const noexcept { return patternVersion.load (std::memory_order_relaxed); }
 
 private:
+    /** One undo step: the pattern, plus the parameters when the edit changed those too. */
+    struct UndoSnapshot
+    {
+        juce::String patternJson;
+        int generation = 0;
+        std::vector<std::pair<juce::String, float>> parameters;
+    };
+
+    /** A state blob that has been read and checked but not applied yet. */
+    struct LoadedState
+    {
+        ihni::Pattern pattern;
+        bool hasGeneration = false;
+        int generation = 0;
+        bool hasParameters = false;
+        juce::ValueTree parameters;
+    };
+
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
 
+    void timerCallback() override; // message thread: applies what parameterChanged() and state loads left to do
+
+    // Audio thread:
     void resetSequencePhase();
-    void triggerStep (int stepIndex, int offsetInSamples, int samplesInBlock,
-                      double samplesPerStep, juce::MidiBuffer& out) noexcept;
+    void playSequence (const juce::AudioPlayHead::PositionInfo* position, int samplesInBlock,
+                       juce::MidiBuffer& out) noexcept;
+    void triggerStep (std::int64_t stepNumber, int offsetInSamples, double samplesPerStep,
+                      double swingFraction, bool playNotes, juce::MidiBuffer& out) noexcept;
+    void endSoundingNotes (int latestSample, juce::MidiBuffer& out) noexcept;
+    void sendDueNoteOffs (int samplesInBlock, juce::MidiBuffer& out) noexcept;
     void silenceEverything (juce::MidiBuffer& out) noexcept;
+    void renderPreview (juce::AudioBuffer<float>& buffer, const juce::MidiBuffer& midi, int samplesInBlock) noexcept;
     void updatePreviewParameters() noexcept;
     void updateFxParameters() noexcept;
     std::uint64_t nextRand64() noexcept;   // audio thread only
     float nextRand01() noexcept;     // audio thread only
 
-    void pushUndoStateLocked(); // patternLock must be held
+    // Message side (editLock held unless noted):
+    bool isMessageThread() const noexcept;
+    void publishPattern();                 // hands the edited pattern to the audio thread
+    void notifyHostOfEdit();               // no lock needed
+    UndoSnapshot makeUndoSnapshot() const;
+    void pushUndoSnapshot (UndoSnapshot snapshot);
+    void addParameterToSnapshot (UndoSnapshot& snapshot, const juce::String& id) const;
+    void setParameterFromCode (const juce::String& id, float value);
     ihni::GenerateOptions currentGenerateOptions() const;
     void syncStepsParameter(); // pushes the pattern length into the Steps parameter
-    void writeStateTo (juce::MemoryBlock& destData);
-    static juce::String sanitizePresetName (const juce::String& name);
+    void resizePatternTo (int steps);
+    void applyStepsParameter();
+    void applyStyleParameter();
+    void applyStyle (int styleIndex, int previousStyleIndex);
+    juce::String createStateJson();        // takes its own locks
+    bool parseState (const void* data, int sizeInBytes, LoadedState& result) const; // no lock needed
+    void applyLoadedState (LoadedState& loaded, bool clearUndoHistory);            // takes its own locks
+    static juce::File getPresetFile (const juce::String& name);
 
+    // The pattern exists twice. `pattern` is the one all editing works on; it
+    // is guarded by editLock, which the audio thread never takes. The audio
+    // thread reads its own copy, `audioPattern`, under patternLock, and that
+    // lock is only ever held for a swap or for copying one step's notes.
     ihni::Pattern pattern;
-    mutable juce::SpinLock patternLock;
+    std::unique_ptr<ihni::Pattern> audioPattern;
+    juce::CriticalSection editLock;
+    juce::SpinLock patternLock;
     std::atomic<int> patternVersion { 0 };
+    std::atomic<int> patternNumSteps { ihni::Pattern::defaultNumSteps };
 
     juce::AudioProcessorValueTreeState apvts;
 
-    // Undo history (message thread only): pattern JSON snapshots.
-    std::vector<juce::String> undoStack;
+    // Undo history (message thread only).
+    std::vector<UndoSnapshot> undoStack;
     static constexpr size_t maxUndoHistory = 48;
+
+    // A run of Pattern Length changes is one edit (guarded by editLock).
+    ihni::Pattern lengthEditBase;
+    bool lengthEditActive = false;
+    int lengthEditVersion = 0;
+
+    // Stands in for the message thread in tools that run without a message loop.
+    const juce::Thread::ThreadID constructionThread = juce::Thread::getCurrentThreadId();
+
+    int lastStyleIndex = 0;     // message thread only: the style the settings were last applied for
+    int listenerMuteDepth = 0;  // message thread only: > 0 while we set parameters ourselves
+
+    // Work that was noted where it could not be done: on another thread, or
+    // inside the host's call that changed the Style parameter.
+    std::atomic<bool> stepsParameterChanged { false };
+    std::atomic<bool> styleParameterChanged { false };
+    std::atomic<bool> stateLoadedOffMessageThread { false };
+    juce::CriticalSection offThreadLoadLock;
+    std::atomic<juce::Thread::ThreadID> offThreadLoader { nullptr };
 
     juce::Random rng; // message thread only (generators)
     std::atomic<int> storyGeneration { 0 };
-    std::atomic<bool> isLoadingState { false };
 
     // Built-in preview synth
-    juce::Synthesiser previewSynth;
+    /** juce::Synthesiser picks the voice to steal with a scratch array that it
+     *  frees and regrows on every steal; this one chooses without allocating. */
+    class PreviewSynth : public juce::Synthesiser
+    {
+    protected:
+        juce::SynthesiserVoice* findVoiceToSteal (juce::SynthesiserSound* soundToPlay,
+                                                  int midiChannel, int midiNoteNumber) const override;
+    };
+
+    PreviewSynth previewSynth;
     std::atomic<bool>  previewEnabled { true };
     std::atomic<float> previewLevel { 0.7f };
     std::atomic<float> previewCutoff { 3000.0f };
@@ -158,12 +265,20 @@ private:
     std::atomic<bool> isTransportPlaying { false };
 
     // Audio-thread-only playback state:
-    double stepTimer = 0.0;        // samples elapsed since the last step trigger
-    double lastPpqPosition = -1.0; // host position at the previous block, for loop/seek detection
+    double currentSampleRate = 0.0;
     bool wasPlaying = false;
-    std::vector<int> activeNotes;      // pitches currently sounding
-    std::vector<int> pendingNoteOffs;  // note-offs deferred across a block boundary
-    std::vector<std::pair<int, double>> pendingSwingTriggers; // swung notes deferred across a block boundary
+    double expectedStepPos = 0.0;      // where the song position will be at the next block if nothing jumps (in steps)
+    double lastHostStepPos = 0.0;      // the position the host gave for the previous playing block (in steps)
+    double lastBlockLoopLength = 0.0;  // length of the host's loop if the previous block reached its end, otherwise 0 (in steps)
+    std::int64_t nextStepNumber = 0;   // next step to fire, counted in 16ths from song position 0
+    bool previewWasEnabled = true;
+
+    // Sounding notes: samples from the start of the current block until the
+    // note-off of each pitch, or noNoteSounding. One note per pitch, so the
+    // table can never grow. A note also ends where the next step begins, if
+    // that comes first; a full-length note is ended that way.
+    static constexpr int noNoteSounding = -1;
+    std::array<int, 128> noteOffCountdown;
 
     // Musical effects state (atomics updated on the audio thread):
     std::atomic<float> fxSwingFraction { 0.0f }; // odd-step delay as a fraction of a step
@@ -176,7 +291,7 @@ private:
     std::atomic<int>   fxRangeHighValue { 0 };   // choice index into rangeHighPitches
     std::uint64_t fxCoinRngState = 0x2545F4914F6CDD1Dull; // xorshift state, audio thread only
 
-    static constexpr int midiChannel = 0;
+    static constexpr int midiChannel = 1;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (IHaveNoIdeasProcessor)
 };

@@ -1,6 +1,16 @@
+# Build output
 build/
+build-*/
+out/
+cmake-build-*/
+
+# JUCE is cloned here, not committed (see README)
 third_party/
+
+# IDE / editor files
 *.user
 .idea/
 .vs/
-
+.vscode/
+CMakeSettings.json
+CMakeUserPresets.json
